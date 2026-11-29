@@ -8,7 +8,8 @@ mod init;
 use std::fmt;
 use xynoos_autograd::{
     AdamW, AdamWStepMetrics, CandidateTrainingPolicy, GradientBatch, ParameterId, ParameterSet,
-    ReferenceTransformerBackward, ReferenceTransformerEvaluation, ResourceLimits, TapeMetrics,
+    ReferenceTransformerBackward, ReferenceTransformerEvaluation, ReferenceTransformerForward,
+    ResourceLimits, TapeMetrics,
 };
 use xynoos_data::Batch;
 use xynoos_tensor::Tensor;
@@ -17,7 +18,7 @@ use xynoos_tokenizer::Tokenizer;
 pub use config::{Config, Error};
 pub use xynoos_autograd::{CandidateReferenceExperimentPolicy, ReferenceBatch};
 
-use config::{add, check_init_work};
+use config::{add, check_init_work, mul};
 use init::SplitMix;
 
 const BLOCK_NAMES: [&str; 9] = [
@@ -82,6 +83,12 @@ pub struct Transformer {
 }
 
 impl Transformer {
+    /// Return the deterministic parameter-registration work bound for a model config.
+    pub fn initialization_work_for(config: Config) -> Result<usize, Error> {
+        let count = config.parameter_count()?;
+        config.initialization_work(count)
+    }
+
     pub fn new(
         config: Config,
         tokenizer: &Tokenizer,
@@ -106,6 +113,36 @@ impl Transformer {
     ) -> Result<Self, Error> {
         Self::build(config, tokenizer, None, limits, |set, spec| {
             set.insert_generated(spec.shape(), |i| Ok(coordinate(spec, i)))?;
+            Ok(())
+        })
+    }
+
+    /// Construct a fixed model from checkpoint coordinates in canonical inventory order.
+    /// Every tensor length and value is checked before the parameter set is created.
+    pub fn from_parameter_values(
+        config: Config,
+        tokenizer: &Tokenizer,
+        limits: ResourceLimits,
+        values: &[Vec<f32>],
+    ) -> Result<Self, Error> {
+        config.parameter_count()?;
+        let entries = config.inventory_len()?;
+        if values.len() != entries {
+            return Err(Error::InvalidParameterValues);
+        }
+        for (index, coordinates) in values.iter().enumerate() {
+            let spec = spec_at(config, entries, index);
+            let expected = spec
+                .shape()
+                .iter()
+                .try_fold(1_usize, |count, &dimension| mul(count, dimension))?;
+            if coordinates.len() != expected || coordinates.iter().any(|value| !value.is_finite()) {
+                return Err(Error::InvalidParameterValues);
+            }
+        }
+        Self::build(config, tokenizer, None, limits, |set, spec| {
+            let coordinates = &values[spec.index()];
+            set.insert_generated(spec.shape(), |index| Ok(coordinates[index]))?;
             Ok(())
         })
     }
@@ -230,6 +267,34 @@ impl Transformer {
             self.config.heads,
             self.config.layers,
         )?))
+    }
+
+    /// Run a native logits-only forward pass over one unpadded token sequence.
+    /// The reference kernels enforce token, context, work, and ledger limits.
+    /// The returned type exposes no backward or gradient operation.
+    pub fn forward_tokens(&self, input: &[u32]) -> Result<ForwardOutput<'_>, Error> {
+        let length = input.len();
+        if length == 0 || length > self.config.context {
+            return Err(Error::InvalidBatchShape);
+        }
+        self.preflight_forward_tokens(length)?;
+        let forward = ReferenceTransformerForward::record(
+            &self.parameters,
+            [1, length],
+            input,
+            self.config.vocabulary,
+            self.config.heads,
+            self.config.layers,
+        )?;
+        Ok(ForwardOutput(forward))
+    }
+
+    /// Check the same shape, work, and ledger admission used by token inference.
+    pub fn preflight_forward_tokens(&self, length: usize) -> Result<(), Error> {
+        if length == 0 || length > self.config.context {
+            return Err(Error::InvalidBatchShape);
+        }
+        self.preflight_batch([1, length])
     }
 
     /// Evaluate exactly the authorized candidate at B=1 and T=32.
@@ -365,6 +430,20 @@ fn spec_at(config: Config, entries: usize, index: usize) -> ParameterSpec {
 /// A complete reference forward pass. Dropping it releases its tape charges.
 #[derive(Debug)]
 pub struct Evaluation<'a>(ReferenceTransformerEvaluation<'a>);
+
+/// Native inference view exposing logits and forward accounting only.
+#[derive(Debug)]
+pub struct ForwardOutput<'a>(ReferenceTransformerForward<'a>);
+
+impl ForwardOutput<'_> {
+    pub fn logits(&self) -> &Tensor {
+        self.0.logits()
+    }
+
+    pub fn metrics(&self) -> Result<TapeMetrics, Error> {
+        Ok(self.0.metrics()?)
+    }
+}
 
 #[derive(Debug)]
 // Keep the forward tape inline: boxing adds an untracked owned allocation to

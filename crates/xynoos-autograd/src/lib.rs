@@ -18,7 +18,7 @@ pub use parameters::{
 pub use reference::ReferenceBatch;
 pub use tape::{
     CandidateReferenceExperimentPolicy, ReferenceTransformerBackward,
-    ReferenceTransformerEvaluation, Tape, TapeMetrics, ValueId,
+    ReferenceTransformerEvaluation, ReferenceTransformerForward, Tape, TapeMetrics, ValueId,
 };
 
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -6,6 +6,7 @@ mod config;
 mod data;
 mod error;
 mod evaluation;
+mod inference;
 mod journal;
 mod memory;
 mod ownership;
@@ -23,6 +24,10 @@ pub use error::{Result, TrainingError};
 pub use evaluation::{
     EvaluationLimits, EvaluationReport, EvaluationStage, evaluate_batches,
     evaluate_standard_dataset_split,
+};
+pub use inference::{
+    DecodingStrategy, FinishReason, GenerationRequest, GenerationResult, InferenceError,
+    InferenceLimits, NativeInferenceModel,
 };
 pub use journal::{JournalProgress, RunJournal};
 pub use memory::{MemoryPhase, TrainingMemoryPlan, TrainingRunBudget};

@@ -1,68 +1,40 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** TASK 006-A engine consolidation and TASK 007-A native inference architecture.
+**Current milestone:** TASK 007 native inference is implemented and independently reviewed; continue Objective A data remediation and experiment/provider qualification.
 
-**H2 source:** `58cfa47498adffdfb2b0991982d043e3c56e2338`, based on TASK 006-H `22b177a6e28e78f24fe62bb1e336836d1f6a794f` and integration candidate `4d6608aa6234b0d576ec0b872bf2adc11dcadda3`.
+**Exact source:** `ca77170b6ae02bcea48d26dace558ac07b9a881e`
 
-**Active branch:** `fix/task-006-h3-journal-runtime-overrun`.
+**Active branch:** `feat/task-007-native-inference`
 
-**H PRs:** [#30](https://github.com/samuelindra123/xynoos-cyber-model/pull/30) (TASK 006-H implementation), [#31](https://github.com/samuelindra123/xynoos-cyber-model/pull/31) (H2 audit), and [#32](https://github.com/samuelindra123/xynoos-cyber-model/pull/32) (H3 defect reproduction and correction, draft stacked on H2). H2 exact-head CI [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477) passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`. H3 reproduction CI [46278796458](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278796458) passed at `4b93b91afebf1157b08a8c02ec69a234b2ef92ce`. H3 correction CI [46279202542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46279202542) and separate GPT-6.2 Sol review both passed at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`.
+**Draft PR:** [#33](https://github.com/samuelindra123/xynoos-cyber-model/pull/33), based on the TASK 006-H3 candidate branch.
+
+**Exact-head Foundation CI:** [run 46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348) passed all steps and 205 debug/release checks at the exact source above.
 
 ## Completed
 
-- Confirmed the canonical checkout is clean and on the exact historical TASK 006-H head.
-- Confirmed remote `main` remains `32eca2b900c4f7a88294f7a24a5dfae0604ae798`, integration branch remains `4d6608aa6234b0d576ec0b872bf2adc11dcadda3`, and PR #30 still targets the integration branch.
-- Read `AGENTS.md`, `docs/COMPUTE_POLICY.md`, and `docs/design/EFFICIENCY-FIRST-MODEL-ENGINEERING.md`.
-- Inspected TASK 006-H's implementation diff, initial checkpoint test, recovery reports, compute policy, and existing checkpoint fault controls.
+- **TASK 006-H2:** independent initial-checkpoint and process-recovery acceptance passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`; report: `TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md`; exact-head CI: [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477).
+- **TASK 006-H3:** journal runtime-overrun recovery defect was reproduced and narrowly fixed; separate review and exact-head CI passed at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`, run [46279202542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46279202542). PR #32 remains a draft.
+- **TASK 007-A–D candidate:** native checkpoint loading, loss-free forward execution, greedy/sampled autoregressive generation, bounded CLI, identity checks, and synthetic zero-update process verification are implemented. Separate read-only review passed code revision `9b11e64d014cb287710de4a302c6b2890155298d`; latest change `ca77170` is documentation-only. Report: `TASK-007-NATIVE-INFERENCE-QUALIFICATION.md`.
+- The synthetic inference control used 10,977,899 checkpoint bytes, 208,124,563 work units, a 41,994,215-byte reported inference bound, 20,140,032-byte process VM high-water sample, and 1.926 generated tokens/second over one three-token local run. These are local random-weight software-control measurements, not a trained-model or provider claim.
+- Current CLI fixes cover remaining-deadline admission, project memory ceilings, original runtime-cap validation, separate inference status marker plus shared `.run.lock`, lock-safe stdout, failure-report ownership, digest-field compatibility, and subcommand help.
+- No actual optimizer update, training workflow dispatch, Colab runtime, private artifact transfer, merge, owner acceptance, or model release occurred.
 
-## Current findings
+## Current findings and gates
 
-- TASK 006-H publishes checkpoint sequence 1 from `Trainer::new` after journaling the maximum checkpoint I/O reservation. Callers do not receive a trainer until this publication path succeeds.
-- Existing tests cover deterministic step-zero parameter recovery and later bitwise resume, but the H report explicitly does not verify process-level interruption at the initial publication boundary.
-- Existing checkpoint fault injection distinguishes failure before rename from post-rename publication uncertainty. It does not currently exercise an injected stream serialization/write error, flush/file-sync error, or actual directory-sync error as separate boundaries.
-- Independent H2 review passed the local A–E checkpoint controls at `58cfa47`; exact-head Foundation CI passed. Prepublication recovery remains fail-closed; owner-directed abandonment remains the documented contract.
-- H3 defect reproduced on frozen H2 source by `reproduces_elapsed_runtime_overrun_journal_self_rejection`: `sync_runtime` persists elapsed time above the configured one-second lineage cap with zero reservation; after clean lock release, `RunJournal::inspect` rejects the checksum-valid journal as `run_journal_counter_progression`. This is a journal recovery/validation defect, not evidence that an optimizer update exceeded its admission check. See `TASK-006-H3-JOURNAL-RUNTIME-OVERRUN.md`.
-- Narrow H3 correction is independently reviewed and exact-head CI passed: the validator permits over-cap active runtime only with zero reservation; inspection/reopen preserve actual elapsed counters; a new attempt returns typed `RuntimeLimit`; positive over-cap reservations remain rejected.
-- Off-host private recovery and process-disconnect recovery remain unverified and are not authorized for external transfer.
+- **I1 data review:** Objective A v3 remains a software control, not a suitable rule-learning pilot. Independent review found a semantic progression collision across all splits: `oa3-019` (start 34), `oa3-038` (start 2), and `oa3-058` (start 50), all step 3 and target `v11` modulo 16. The audit hashes raw starts and misses equivalence. Family-contiguous order also biases partial prefixes, and public-test parity labels correlate perfectly with its two prompt templates. The test was already observed in a baseline. Prepare a separately identified, semantically grouped and prefix-balanced synthetic revision; do not alter the historical v3 bundle.
+- **I2 resource qualification:** the historical v3 two-update partial-validation control consumed 825,200,872 units; its 24-update projection is 9,902,410,464 before complete baseline/validation coverage. The separate v2 24-update ceiling estimate is also retired. Recalculate complete workload costs against the current 8B cap; do not run optimizer rehearsals, increase caps, or claim capacity from one projection.
+- **I3 persistence:** local process recovery is verified. No private off-host destination, transfer interruption, remote digest, restore, or cleanup exercise is authorized or verified. The public Actions artifact path excludes weights and is not private storage.
+- **I4 provider:** bounded Foundation CI is active and passed for inference. `train-cpu.yml` is on the default branch with a manual authorization input and bounded cleanup, but its current requirement that a repository config contain the same commit SHA dispatched by the workflow is self-referential. Replace it with a verifiable external source-revision binding before treating the training workflow as usable.
+- **Engine acceptance:** TASK 006 dependent PRs remain drafts; main remains `32eca2b900c4f7a88294f7a24a5dfae0604ae798`. No engine owner acceptance or merge authorization exists. PR #33 and all historical dependency PRs remain candidates.
+- **Training:** no immutable accepted experiment bundle or run-specific training authorization exists. No training dispatch is permitted.
 
-## H2 audit work added
+## Dependencies and authorization
 
-- Audit-only subprocess controls interrupt immediately after journal initialization, immediately after step-zero work precharge but before publication, and immediately after durable step-zero publication. The prepublication cases leave no checkpoint, preserve the persistent lock inode, reject fresh reuse, and prove charged work/runtime are not refunded. The postpublication case leaves a readable checkpoint with zero updates.
-- Independent field checks compare all initial parameter bits with fresh seeded initialization; verify every AdamW first/second moment, bias powers, schedule position, dataset/tokenizer/source/config identity, cursor/order state, counters, sequence, and canonical checkpoint digest.
-- A Unix-socket barrier holds one process after same-lineage resume lock acquisition while a second process attempts resume; the contender fails with lock contention, and the holder returns without an optimizer update.
-- A process exiting abruptly after step-zero publication is resumed in a new process and completes two bounded updates. Final parameters, AdamW moments, optimizer/scheduler position, tokens, cursor, and losses are compared with an uninterrupted trajectory; recovery work/runtime are checked separately and remain higher.
-- Test-only checkpoint fault injection covers partial serialization, stream write, flush, file sync, rename, and directory-sync uncertainty. The same fault points now run through `Trainer::new` in subprocesses: pre-rename errors preserve work/runtime charges, clean staging, and leave no resumable checkpoint; post-rename uncertainty leaves a valid step-zero checkpoint that resumes without an update. These are deterministic injected errors, not kernel/filesystem faults or power-loss claims.
-- Focused process and fault-boundary tests pass. Format and all-target training-crate Clippy pass. The full local crate suite reported 41 passing and 7 failed only because public source-attestation/data tests reject this uncommitted audit working tree; exact clean-head CI remains required.
-- A resource control measured snapshot metadata capacity at 8,847 bytes against the 256 KiB runtime-metadata allowance; the checkpoint writer buffer is 64 KiB. The existing step-zero trajectory test measured 10,977,815 checkpoint bytes, 16,777,216 work units, 995.94 ms initialization plus publication, 634.75 ms publication, 1,014.49 ms restore, 23,006,592 bytes owned-memory peak, 18,314,232 bytes autograd-ledger peak, and 60,006,400 bytes process VM high-water at its recorded point. The test reports process RSS separately from application ledgers. These are local fixture measurements, not provider guarantees.
-- Exact-head Foundation CI run [46276810935](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46276810935) passed all build, oracle, debug, release, and trajectory steps but exposed a stale check-count assertion (193 actual vs 191 expected). Commit `14325f6` updated the count without removing checks; run [46277554247](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46277554247) passed. H2 subprocess propagation controls at `58cfa47` passed exact-head run [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477).
-
-## H3 defect reproduction
-
-- Reproduced deterministically on the H2 code using a test-adjusted monotonic start instant; no sleep or timing race is involved.
-- The writer preserves measured elapsed runtime, sets the exhausted reservation to zero, and atomically writes a valid checksum journal. The read-side validator then rejects `active_runtime_ns > max_runtime` even when there is no outstanding reservation.
-- Expected safe behavior after correction: preserve actual over-limit runtime; permit inspection/recovery of an exhausted, zero-reservation journal; reject another attempt with typed `RuntimeLimit`; do not clamp/refund elapsed time or increase any limit.
-- Defect reproduction is preserved as the first H3 commit, `4b93b91`, before the production correction.
-- The correction regression uses the same deterministic elapsed-time control and verifies inspection, resume, typed no-more-runtime rejection, preserved counters, and fail-closed positive reservation validation.
-- `CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 cargo test -p xynoos-training --locked --offline --lib journal::tests:: -- --show-output`: 7 passed. All-target training-crate Clippy with warnings denied passed. Exact-head evidence-revision Foundation CI [46278796458](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278796458) passed on the defect-only commit, before the correction.
-- Independent GPT-6.2 Sol review and exact-head Foundation CI [46279202542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46279202542) passed on correction source `b6c435e88cc416ca3fb0d2af725efdd0f1782724`. Review confirmed the typed `RuntimeLimit` occurs before model restoration/optimizer work and no counters mutate.
-
-## Remaining program work
-
-- Commit/push the H2 acceptance report and current durable state, then obtain exact-head Foundation CI for the documentation revision.
-- Complete engine integration inventory and draft integration candidate without merging or modifying `main`.
-- Review Objective A v3, prepare a frozen single-run config and predeclared thresholds, and re-qualify complete resource costs without optimizer rehearsal.
-- Prepare local synthetic-artifact persistence controls and record the exact owner decision required for a private destination.
-- Inspect existing Actions training workflow and provider binding; no training dispatch without an immutable bundle and explicit experiment authorization.
-- Implement native inference, token generation, CLI, and bounded synthetic-checkpoint verification. Real training remains authorization-gated.
-
-## Dependency and authorization status
-
-- H2 → conditional H3 only for a confirmed production defect → engine consolidation/acceptance preparation.
-- Dataset review, workload qualification, private persistence, and provider readiness continue independently of owner acceptance where their prerequisites permit.
-- Native inference development can proceed independently using synthetic control artifacts.
-- Main modification, PR merge, private artifact transfer, Colab provisioning, real training dispatch, paid compute, and model release remain unauthorized.
-- No engine owner acceptance or first-training authorization is recorded.
+- H2 → conditional H3 (completed) → engine consolidation and owner acceptance (pending).
+- Corrected synthetic data and scientific protocol → full resource/workload qualification → private persistence and provider readiness → immutable experiment bundle → explicit owner dispatch authorization → first training.
+- Native inference was independently eligible and can continue without training. Synthetic weights must never be described as learned.
+- Repository inspection, synthetic data preparation, source implementation, focused tests, commits, pushes, draft PRs, and bounded Foundation CI are authorized. Main modification, PR merges, optimizer updates for the first experiment, private transfers, Colab/paid compute, and releases remain unauthorized.
 
 ## Next executable action
 
-Commit/push the H2 acceptance report and updated program state, obtain exact-head Foundation CI, then continue the candidate integration inventory and TASK 007 native inference. Do not merge, transfer artifacts, or dispatch training.
+Create a new Objective A synthetic revision that canonicalizes progression semantics before split assignment, uses unambiguous task prompts, balances family order and target/template combinations, and refits the tokenizer on train only. Add an independent audit for semantic-group leakage and exact prompt-rule consistency; obtain separate review. Then build a non-self-referential experiment-config materialization path and recalculate complete resource costs without optimizer updates. Continue engine consolidation and persistence/provider preparation in parallel where dependencies permit.

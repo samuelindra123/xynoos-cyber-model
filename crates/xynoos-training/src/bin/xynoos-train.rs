@@ -18,11 +18,12 @@ use xynoos_data::{
     BatchConfig, Dataset, DatasetLimits, FittedTokenizer, ManifestValidator, Split, StreamConfig,
     Tail,
 };
-use xynoos_tokenizer::{Boundaries, TokenizerLimits};
+use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, TokenizerLimits};
 use xynoos_training::{
-    AdvisoryLock, CheckpointCodec, EvaluationLimits, LinearWarmupDecay, LockError, RunIdentity,
-    RunJournal, RunLimits, StopToken, Trainer, TrainingConfig, TrainingMemoryPlan,
-    attest_source_checkout,
+    AdvisoryLock, CheckpointCodec, DecodingStrategy, EvaluationLimits, GenerationRequest,
+    InferenceLimits, LinearWarmupDecay, LockError, NativeInferenceModel, RunIdentity, RunJournal,
+    RunLimits, StopToken, Trainer, TrainingConfig, TrainingError, TrainingMemoryPlan,
+    attest_source_checkout, process_vm_hwm_bytes,
 };
 
 const CONFIG_MAX: usize = 16 * 1024;
@@ -30,6 +31,7 @@ const FIT_RECORD_MAX: usize = 16 * 1024;
 const SIDECAR: &str = "experiment.json";
 const PROCESS_PID: &str = "process.pid";
 const MODEL_T: usize = 32;
+const INFERENCE_CLI_METADATA_BOUND: usize = 64 * 1024;
 
 type CliResult<T> = Result<T, String>;
 
@@ -41,6 +43,21 @@ enum CommandKind {
     Status,
     Stop,
     InspectCheckpoint,
+    Generate,
+}
+
+struct GenerateArgs {
+    prompt: String,
+    max_tokens: usize,
+    seed: u64,
+    temperature: f32,
+    top_k: usize,
+    checkpoint_sha256: String,
+    tokenizer_sha256: String,
+    work_limit: Option<u64>,
+    memory_limit_bytes: Option<usize>,
+    runtime_limit_seconds: Option<u64>,
+    context_limit: Option<usize>,
 }
 
 struct Args {
@@ -48,6 +65,7 @@ struct Args {
     config: Option<PathBuf>,
     root: PathBuf,
     detached: bool,
+    generate: Option<GenerateArgs>,
 }
 
 struct Prepared {
@@ -62,6 +80,7 @@ struct Prepared {
     tokenizer: FittedTokenizer,
     stream: StreamConfig,
     dataset_root: PathBuf,
+    inference_external_memory_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,9 +206,14 @@ struct LaunchLock {
     _lock: AdvisoryLock,
 }
 
+struct InferenceLineageLock {
+    _run_lock: AdvisoryLock,
+    _inference_lock: AdvisoryLock,
+}
+
 fn main() {
     let values: Vec<String> = env::args().skip(1).collect();
-    if values.iter().any(|item| item == "--help" || item == "-h") {
+    if is_help_request(&values) {
         print_help();
         return;
     }
@@ -207,19 +231,25 @@ fn main() {
 }
 
 fn dispatch(args: Args) -> Result<(), i32> {
+    let command_started = std::time::Instant::now();
     if let Err(error) = validate_root(&args.root) {
         return Err(report(error));
     }
     let detached_child = env::var_os("XYNOOS_TRAIN_DETACHED_CHILD").is_some();
-    if matches!(args.command, CommandKind::Run | CommandKind::Resume) {
+    if matches!(
+        args.command,
+        CommandKind::Run | CommandKind::Resume | CommandKind::Generate
+    ) {
         ensure_artifact_root_outside_checkout(&args.root).map_err(report)?;
     }
-    let _launch_lock =
-        if matches!(args.command, CommandKind::Run | CommandKind::Resume) && !detached_child {
-            Some(acquire_launch_lock(&args.root).map_err(report)?)
-        } else {
-            None
-        };
+    let _launch_lock = if (matches!(args.command, CommandKind::Run | CommandKind::Resume)
+        && !detached_child)
+        || args.command == CommandKind::Generate
+    {
+        Some(acquire_launch_lock(&args.root).map_err(report)?)
+    } else {
+        None
+    };
     match args.command {
         CommandKind::Stop => {
             if let Err(error) = read_sidecar(&args.root) {
@@ -244,6 +274,11 @@ fn dispatch(args: Args) -> Result<(), i32> {
             {
                 return Err(report("another process owns this experiment lineage"));
             }
+            let _generation_lineage_lock = if args.command == CommandKind::Generate {
+                Some(acquire_generation_lineage_lock(&args.root).map_err(report)?)
+            } else {
+                None
+            };
             match args.command {
                 CommandKind::Validate => {
                     let result = validation_json(&prepared, &args.root);
@@ -291,7 +326,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     println!(
                         "{}",
                         json!({
-                            "status": if live_run_lock(&args.root).map_err(report)? { "active" } else if failure_report.is_some() || failed_final { "failed" } else if final_report.is_some() { "finished" } else { "interrupted" },
+                            "status": if training_status_active(&args.root).map_err(report)? { "active" } else if failure_report.is_some() || failed_final { "failed" } else if final_report.is_some() { "finished" } else { "interrupted" },
                             "experiment_id": prepared.experiment_id,
                             "run_config_sha256": hex(&prepared.config.digest(&prepared.identity)),
                             "journal": {
@@ -322,6 +357,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                         "{}",
                         json!({
                             "experiment_id": prepared.experiment_id,
+                            "integrity_payload_sha256": hex(&data.digest),
                             "sha256": hex(&data.digest),
                             "configuration_sha256": hex(&data.configuration_digest),
                             "cursor": data.cursor,
@@ -338,6 +374,237 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     );
                     Ok(())
                 }
+                CommandKind::Generate => {
+                    let generation = args
+                        .generate
+                        .as_ref()
+                        .ok_or_else(|| report("generation arguments are required".to_owned()))?;
+                    if generation.tokenizer_sha256 != hex(&prepared.identity.tokenizer_sha256()) {
+                        return Err(report(
+                            "tokenizer identity does not match --tokenizer-sha256",
+                        ));
+                    }
+                    let work_limit = generation.work_limit.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .cumulative_work()
+                            .min(InferenceLimits::MAX_WORK_UNITS),
+                    );
+                    let memory_limit = generation.memory_limit_bytes.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .owned_memory_bytes()
+                            .min(prepared.config.autograd_limits().max_bytes()),
+                    );
+                    validate_inference_memory_cap(memory_limit).map_err(report)?;
+                    if generation.prompt.len() > TokenizerLimits::MAX.input_bytes {
+                        return Err(report("prompt exceeds the tokenizer input-byte limit"));
+                    }
+                    let inference_external_memory_bytes = prepared
+                        .inference_external_memory_bytes
+                        .checked_add(generation.prompt.capacity())
+                        .and_then(|bytes| bytes.checked_add(INFERENCE_CLI_METADATA_BOUND))
+                        .ok_or_else(|| report("inference source memory bound overflow"))?;
+                    let model_memory_limit = memory_limit
+                        .checked_sub(inference_external_memory_bytes)
+                        .filter(|&bytes| bytes > 0)
+                        .ok_or_else(|| {
+                            report("retained dataset, tokenizer, prompt, and CLI state exceed the memory limit")
+                        })?;
+                    let runtime_limit = generation.runtime_limit_seconds.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .max_attempt_runtime()
+                            .as_secs()
+                            .min(InferenceLimits::MAX_RUNTIME.as_secs()),
+                    );
+                    let runtime_duration = validate_inference_runtime_cap(
+                        runtime_limit,
+                        prepared.config.limits().max_attempt_runtime().as_secs(),
+                    )
+                    .map_err(report)?;
+                    let remaining_runtime =
+                        remaining_runtime(command_started, runtime_duration).map_err(report)?;
+                    let context_limit = generation
+                        .context_limit
+                        .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
+                    if context_limit == 0 || context_limit > InferenceLimits::MAX_CONTEXT_TOKENS {
+                        return Err(report(format!(
+                            "context limit must be between 1 and {} for the current forward-work ceiling",
+                            InferenceLimits::MAX_CONTEXT_TOKENS
+                        )));
+                    }
+                    let limits = InferenceLimits::new(
+                        context_limit,
+                        generation.max_tokens,
+                        work_limit,
+                        model_memory_limit,
+                        remaining_runtime,
+                    )
+                    .map_err(report)?;
+                    let model = NativeInferenceModel::load_checkpoint(
+                        &args.root,
+                        &prepared.identity,
+                        prepared.config,
+                        prepared.tokenizer.model(),
+                        limits,
+                    )
+                    .map_err(report)?;
+                    let loading_memory_bound = inference_external_memory_bytes
+                        .checked_add(model.loading_memory_bound_bytes())
+                        .ok_or_else(|| report("loading memory bound overflow"))?;
+                    if loading_memory_bound > memory_limit {
+                        return Err(report("checkpoint loading exceeds the CLI memory limit"));
+                    }
+                    if generation.checkpoint_sha256 != hex(&model.checkpoint_sha256()) {
+                        return Err(report(
+                            "checkpoint identity does not match --checkpoint-sha256",
+                        ));
+                    }
+                    let strategy = if generation.temperature == 0.0 {
+                        if generation.top_k != 0 {
+                            return Err(report("--top-k requires positive --temperature"));
+                        }
+                        DecodingStrategy::Greedy
+                    } else {
+                        DecodingStrategy::Sample {
+                            temperature: generation.temperature,
+                            top_k: generation.top_k,
+                        }
+                    };
+                    let request =
+                        GenerationRequest::new(generation.max_tokens, generation.seed, strategy)
+                            .map_err(report)?;
+                    let result = model
+                        .generate(prepared.tokenizer.model(), &generation.prompt, request)
+                        .map_err(report)?;
+                    let output_memory_available = model_memory_limit
+                        .checked_sub(result.owned_memory_peak_bytes)
+                        .ok_or_else(|| {
+                            report("generation exceeded its reserved memory limit".to_owned())
+                        })?;
+                    let output_bytes_limit =
+                        (output_memory_available / 16).min(TokenizerLimits::MAX.output_bytes);
+                    let output_memory_reservation = output_bytes_limit
+                        .checked_mul(16)
+                        .ok_or_else(|| report("output memory reservation overflow".to_owned()))?;
+                    let generation_memory_bound = inference_external_memory_bytes
+                        .checked_add(result.owned_memory_peak_bytes)
+                        .and_then(|bytes| bytes.checked_add(output_memory_reservation))
+                        .ok_or_else(|| report("generation memory bound overflow"))?;
+                    let cli_owned_memory_bound = loading_memory_bound.max(generation_memory_bound);
+                    if cli_owned_memory_bound > memory_limit {
+                        return Err(report("generation and output exceed the CLI memory limit"));
+                    }
+                    let tokenizer_retained_bytes = prepared
+                        .tokenizer
+                        .model()
+                        .retained_bytes()
+                        .map_err(report)?;
+                    let mut decode_limits = TokenizerLimits::MAX;
+                    decode_limits.output_bytes = output_bytes_limit;
+                    decode_limits.output_tokens = result.generated_token_ids.len();
+                    decode_limits.buffer_bytes = tokenizer_retained_bytes
+                        .checked_add(output_bytes_limit)
+                        .ok_or_else(|| report("decode memory limit overflow".to_owned()))?
+                        .min(TokenizerLimits::MAX.buffer_bytes);
+                    let decoded_bytes = prepared
+                        .tokenizer
+                        .model()
+                        .decode(
+                            &result.generated_token_ids,
+                            SpecialDecodePolicy::Omit,
+                            decode_limits,
+                        )
+                        .map_err(|error| report(format!("generated token decode: {error:?}")))?;
+                    let process_vm_hwm_before_output_bytes =
+                        process_vm_hwm_bytes().or(result.process_vm_hwm_bytes);
+                    let generated_text_is_utf8 = std::str::from_utf8(&decoded_bytes).is_ok();
+                    let decoded = String::from_utf8_lossy(&decoded_bytes).into_owned();
+                    let generated_bytes_hex = hex(&decoded_bytes);
+                    let model_config = model.model_config();
+                    let cli_elapsed_before_output_ms =
+                        command_started.elapsed().as_secs_f64() * 1000.0;
+                    if command_started.elapsed() > Duration::from_secs(runtime_limit) {
+                        return Err(report("CLI inference exceeded its runtime limit"));
+                    }
+                    let output = json!({
+                        "status": "generated",
+                        "model": {
+                            "model_id": xynoos_training::MODEL_ID,
+                            "vocabulary": model_config.vocabulary,
+                            "width": model_config.width,
+                            "layers": model_config.layers,
+                            "heads": model_config.heads,
+                            "ffn": model_config.ffn,
+                            "context": model_config.context,
+                            "parameter_count": model.parameter_count(),
+                            "source_revision": model.source_revision(),
+                            "initialization_seed": model.initialization_seed(),
+                            "checkpoint_optimizer_step": model.checkpoint_optimizer_step(),
+                            "parameter_sha256": hex(&model.parameter_sha256()),
+                        },
+                        "checkpoint": {
+                            "integrity_payload_sha256": hex(&model.checkpoint_sha256()),
+                            "configuration_sha256": hex(&model.configuration_sha256()),
+                            "bytes": model.checkpoint_bytes(),
+                        },
+                        "tokenizer": {
+                            "algorithm": prepared.tokenizer.model().algorithm(),
+                            "sha256": hex(&model.tokenizer_sha256()),
+                            "prompt_token_ids": result.prompt_token_ids,
+                        },
+                        "generation": {
+                            "seed": generation.seed,
+                            "strategy": if generation.temperature == 0.0 { "greedy" } else { "sample" },
+                            "temperature": generation.temperature,
+                            "top_k": generation.top_k,
+                            "max_new_tokens": generation.max_tokens,
+                            "generated_token_ids": result.generated_token_ids,
+                            "generated_text": decoded,
+                            "generated_text_is_utf8": generated_text_is_utf8,
+                            "generated_bytes_hex": generated_bytes_hex,
+                            "finish_reason": result.finish_reason.as_str(),
+                            "forward_passes": result.forward_passes,
+                            "load_elapsed_ms": model.load_elapsed().as_secs_f64() * 1000.0,
+                            "first_token_latency_ms": result.first_token_latency.map(|value| value.as_secs_f64() * 1000.0),
+                            "generation_elapsed_ms": result.generation_elapsed.as_secs_f64() * 1000.0,
+                            "tokens_per_second": result.tokens_per_second,
+                            "load_work_units": result.load_work_units,
+                            "tokenizer_work_limit_units": result.tokenizer_work_limit_units,
+                            "forward_work_units": result.forward_work_units,
+                            "inference_work_bound_units": result.inference_work_bound_units,
+                            "loading_memory_bound_bytes": loading_memory_bound,
+                            "model_owned_memory_peak_bytes": result.owned_memory_peak_bytes,
+                            "output_memory_reservation_bytes": output_memory_reservation,
+                            "inference_memory_bound_bytes": cli_owned_memory_bound,
+                            "preparation_memory_policy": "immutable_training_memory_plan",
+                            "process_vm_hwm_before_output_bytes": process_vm_hwm_before_output_bytes,
+                            "cli_elapsed_before_output_ms": cli_elapsed_before_output_ms,
+                        },
+                    });
+                    let output = serde_json::to_string(&output)
+                        .map_err(|error| report(format!("generation JSON: {error}")))?;
+                    if command_started.elapsed() > Duration::from_secs(runtime_limit) {
+                        return Err(report("CLI inference exceeded its runtime limit"));
+                    }
+                    // Do not keep experiment admission locks while a consumer
+                    // applies backpressure to stdout.
+                    drop(_generation_lineage_lock);
+                    drop(_launch_lock);
+                    let stdout = std::io::stdout();
+                    let mut stdout = stdout.lock();
+                    writeln!(stdout, "{output}")
+                        .and_then(|()| stdout.flush())
+                        .map_err(|error| report(format!("generation output: {error}")))?;
+                    if let Some(bytes) = process_vm_hwm_bytes() {
+                        eprintln!("xynoos-train: process_vm_hwm_after_output_bytes={bytes}");
+                    }
+                    Ok(())
+                }
                 CommandKind::Stop => unreachable!(),
             }
         }
@@ -345,7 +612,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
 }
 
 fn parse_args(args: Vec<String>) -> CliResult<Args> {
-    if args.is_empty() || args.iter().any(|item| item == "--help" || item == "-h") {
+    if args.is_empty() {
         print_help();
         return Err("help".into());
     }
@@ -356,11 +623,23 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         "status" => CommandKind::Status,
         "stop" => CommandKind::Stop,
         "inspect-checkpoint" => CommandKind::InspectCheckpoint,
+        "generate" => CommandKind::Generate,
         _ => return Err("unknown command".into()),
     };
     let mut config = None;
     let mut root = None;
     let mut detached = false;
+    let mut prompt = None;
+    let mut max_tokens = None;
+    let mut seed = None;
+    let mut temperature = None;
+    let mut top_k = None;
+    let mut checkpoint_sha256 = None;
+    let mut tokenizer_sha256 = None;
+    let mut work_limit = None;
+    let mut memory_limit_bytes = None;
+    let mut runtime_limit_seconds = None;
+    let mut context_limit = None;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
@@ -381,6 +660,92 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
             {
                 detached = true;
             }
+            "--prompt" if command == CommandKind::Generate && prompt.is_none() => {
+                index += 1;
+                prompt = Some(args.get(index).ok_or("missing --prompt value")?.clone());
+            }
+            "--max-tokens" if command == CommandKind::Generate && max_tokens.is_none() => {
+                index += 1;
+                max_tokens = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --max-tokens value")?,
+                    "maximum generated tokens",
+                )?);
+            }
+            "--seed" if command == CommandKind::Generate && seed.is_none() => {
+                index += 1;
+                seed = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --seed value")?,
+                    "generation seed",
+                )?);
+            }
+            "--temperature" if command == CommandKind::Generate && temperature.is_none() => {
+                index += 1;
+                temperature = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --temperature value")?,
+                    "temperature",
+                )?);
+            }
+            "--top-k" if command == CommandKind::Generate && top_k.is_none() => {
+                index += 1;
+                top_k = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --top-k value")?,
+                    "top-k",
+                )?);
+            }
+            "--checkpoint-sha256"
+                if command == CommandKind::Generate && checkpoint_sha256.is_none() =>
+            {
+                index += 1;
+                checkpoint_sha256 = Some(
+                    args.get(index)
+                        .ok_or("missing --checkpoint-sha256 value")?
+                        .clone(),
+                );
+            }
+            "--tokenizer-sha256"
+                if command == CommandKind::Generate && tokenizer_sha256.is_none() =>
+            {
+                index += 1;
+                tokenizer_sha256 = Some(
+                    args.get(index)
+                        .ok_or("missing --tokenizer-sha256 value")?
+                        .clone(),
+                );
+            }
+            "--work-limit" if command == CommandKind::Generate && work_limit.is_none() => {
+                index += 1;
+                work_limit = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --work-limit value")?,
+                    "work limit",
+                )?);
+            }
+            "--memory-limit-bytes"
+                if command == CommandKind::Generate && memory_limit_bytes.is_none() =>
+            {
+                index += 1;
+                memory_limit_bytes = Some(parse_cli_value(
+                    args.get(index)
+                        .ok_or("missing --memory-limit-bytes value")?,
+                    "memory limit",
+                )?);
+            }
+            "--runtime-limit-seconds"
+                if command == CommandKind::Generate && runtime_limit_seconds.is_none() =>
+            {
+                index += 1;
+                runtime_limit_seconds = Some(parse_cli_value(
+                    args.get(index)
+                        .ok_or("missing --runtime-limit-seconds value")?,
+                    "runtime limit",
+                )?);
+            }
+            "--context-limit" if command == CommandKind::Generate && context_limit.is_none() => {
+                index += 1;
+                context_limit = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --context-limit value")?,
+                    "context limit",
+                )?);
+            }
             _ => return Err(format!("unknown or duplicate argument: {}", args[index])),
         }
         index += 1;
@@ -399,12 +764,115 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
     if command == CommandKind::Stop && config.is_some() {
         return Err("stop accepts only --artifact-root".into());
     }
+    let generate = if command == CommandKind::Generate {
+        let checkpoint_sha256 = checkpoint_sha256.ok_or("--checkpoint-sha256 is required")?;
+        let tokenizer_sha256 = tokenizer_sha256.ok_or("--tokenizer-sha256 is required")?;
+        if !is_sha256_hex(&checkpoint_sha256) || !is_sha256_hex(&tokenizer_sha256) {
+            return Err(
+                "checkpoint and tokenizer identities must be lowercase SHA-256 values".into(),
+            );
+        }
+        Some(GenerateArgs {
+            prompt: prompt.ok_or("--prompt is required")?,
+            max_tokens: max_tokens.ok_or("--max-tokens is required")?,
+            seed: seed.ok_or("--seed is required")?,
+            temperature: temperature.unwrap_or(0.0),
+            top_k: top_k.unwrap_or(0),
+            checkpoint_sha256,
+            tokenizer_sha256,
+            work_limit,
+            memory_limit_bytes,
+            runtime_limit_seconds,
+            context_limit,
+        })
+    } else {
+        if prompt.is_some()
+            || max_tokens.is_some()
+            || seed.is_some()
+            || checkpoint_sha256.is_some()
+            || tokenizer_sha256.is_some()
+            || work_limit.is_some()
+            || memory_limit_bytes.is_some()
+            || runtime_limit_seconds.is_some()
+            || context_limit.is_some()
+            || temperature.is_some()
+            || top_k.is_some()
+        {
+            return Err("generation arguments require the generate command".into());
+        }
+        None
+    };
     Ok(Args {
         command,
         config,
         root,
         detached,
+        generate,
     })
+}
+
+fn is_help_request(args: &[String]) -> bool {
+    let help = |value: &str| matches!(value, "--help" | "-h");
+    match args {
+        [only] if help(only) => true,
+        [command, option]
+            if help(option)
+                && matches!(
+                    command.as_str(),
+                    "validate"
+                        | "run"
+                        | "resume"
+                        | "status"
+                        | "stop"
+                        | "inspect-checkpoint"
+                        | "generate"
+                ) =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
+fn remaining_runtime(started: std::time::Instant, limit: Duration) -> CliResult<Duration> {
+    limit
+        .checked_sub(started.elapsed())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| "CLI inference runtime limit expired during source admission".into())
+}
+
+fn validate_inference_runtime_cap(
+    runtime_limit_seconds: u64,
+    immutable_attempt_limit_seconds: u64,
+) -> CliResult<Duration> {
+    if runtime_limit_seconds == 0
+        || runtime_limit_seconds > InferenceLimits::MAX_RUNTIME.as_secs()
+        || runtime_limit_seconds > immutable_attempt_limit_seconds
+    {
+        return Err(format!(
+            "inference runtime limit must be positive and no greater than the immutable attempt limit or {} seconds",
+            InferenceLimits::MAX_RUNTIME.as_secs()
+        ));
+    }
+    Ok(Duration::from_secs(runtime_limit_seconds))
+}
+
+fn validate_inference_memory_cap(memory_limit: usize) -> CliResult<()> {
+    if memory_limit > ResourceLimits::MAX_BYTES {
+        return Err(format!(
+            "inference memory limit exceeds the {}-byte project ceiling",
+            ResourceLimits::MAX_BYTES
+        ));
+    }
+    Ok(())
+}
+
+fn parse_cli_value<T: std::str::FromStr>(value: &str, label: &str) -> CliResult<T> {
+    value.parse().map_err(|_| format!("invalid {label}"))
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(is_lower_hex)
 }
 
 fn prepare(config_path: &Path) -> CliResult<Prepared> {
@@ -736,11 +1204,11 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     config
         .validate(&identity, tokenizer_model)
         .map_err(|error| format!("configuration identity: {error:?}"))?;
-    let tokenizer_accounted = tokenizer
+    let tokenizer_model_bytes = tokenizer
         .model()
         .retained_bytes()
         .map_err(|error| format!("tokenizer memory: {error:?}"))?;
-    let tokenizer_accounted = tokenizer_accounted
+    let tokenizer_accounted = tokenizer_model_bytes
         .checked_add(tokenizer.artifact().len())
         .and_then(|bytes| {
             let record = tokenizer.record();
@@ -759,6 +1227,10 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     {
         return Err("source retained memory exceeds its reserved child budget".into());
     }
+    let inference_external_memory_bytes = tokenizer_accounted
+        .checked_sub(tokenizer_model_bytes)
+        .and_then(|bytes| bytes.checked_add(dataset.retained_metadata_bytes()))
+        .ok_or("inference source memory accounting overflow")?;
     Ok(Prepared {
         config_sha256: Sha256::digest(&raw_config).into(),
         experiment_id,
@@ -771,6 +1243,7 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
         tokenizer,
         stream,
         dataset_root,
+        inference_external_memory_bytes,
     })
 }
 
@@ -806,6 +1279,9 @@ fn execute(root: &Path, prepared: &mut Prepared, resume: bool) -> CliResult<()> 
     };
     let mut trainer = match constructed {
         Ok(trainer) => trainer,
+        Err(error) if !should_publish_startup_failure(&error) => {
+            return Err(format!("trainer admission failed: {error:?}"));
+        }
         Err(error) => {
             let detail = format!("{error:?}");
             publish_startup_failure(root, prepared, &detail)
@@ -905,6 +1381,13 @@ fn publish_startup_failure(root: &Path, prepared: &Prepared, detail: &str) -> Cl
         return Err(format!("failure-report publication: {error}"));
     }
     Ok(())
+}
+
+fn should_publish_startup_failure(error: &TrainingError) -> bool {
+    !matches!(
+        error,
+        TrainingError::RunLockContended | TrainingError::RunLockRecoveryFailure(_)
+    )
 }
 
 fn remove_failure_report(root: &Path) -> CliResult<()> {
@@ -1012,6 +1495,42 @@ fn acquire_launch_lock(root: &Path) -> CliResult<LaunchLock> {
     }
 }
 
+fn acquire_generation_lineage_lock(root: &Path) -> CliResult<InferenceLineageLock> {
+    let run_lock = match AdvisoryLock::acquire(&root.join(".run.lock")) {
+        Ok(lock) => lock,
+        Err(LockError::Contended) if live_inference_lock(root)? => {
+            return Err("another inference request owns this experiment lineage".into());
+        }
+        Err(LockError::Contended) => {
+            return Err("cannot load a checkpoint while its training lineage is active".into());
+        }
+        Err(LockError::RecoveryFailure(kind)) => {
+            return Err(format!("run lock recovery failed: {kind:?}"));
+        }
+    };
+    let inference_lock = match AdvisoryLock::acquire(&root.join(".inference.lock")) {
+        Ok(lock) => lock,
+        Err(LockError::Contended) => {
+            return Err("another inference request owns this experiment lineage".into());
+        }
+        Err(LockError::RecoveryFailure(kind)) => {
+            return Err(format!("inference lock recovery failed: {kind:?}"));
+        }
+    };
+    Ok(InferenceLineageLock {
+        _run_lock: run_lock,
+        _inference_lock: inference_lock,
+    })
+}
+
+fn reject_training_during_inference(root: &Path) -> CliResult<()> {
+    if live_inference_lock(root)? {
+        Err("cannot start training while native inference owns this experiment lineage".into())
+    } else {
+        Ok(())
+    }
+}
+
 fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> CliResult<()> {
     if command == CommandKind::Validate {
         if sidecar_exists(root)? {
@@ -1020,6 +1539,7 @@ fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> C
         return Ok(());
     }
     if matches!(command, CommandKind::Run | CommandKind::Resume) {
+        reject_training_during_inference(root)?;
         recover_sidecar_staging(root)?;
     }
     if command == CommandKind::Run {
@@ -1033,7 +1553,7 @@ fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> C
             let entry = entry.map_err(|error| format!("artifact root entry: {error}"))?;
             if matches!(
                 entry.file_name().to_str(),
-                Some(".launch.lock" | ".run.lock")
+                Some(".launch.lock" | ".run.lock" | ".inference.lock")
             ) && entry
                 .file_type()
                 .map_err(|error| format!("artifact entry type: {error}"))?
@@ -1081,7 +1601,14 @@ fn initial_sidecar_recovery(root: &Path, prepared: &Prepared) -> CliResult<bool>
         let entry = entry.map_err(|error| format!("artifact root entry: {error}"))?;
         if !matches!(
             entry.file_name().to_str(),
-            Some(SIDECAR | ".launch.lock" | ".run.lock" | "process.stderr" | "failure-report.json")
+            Some(
+                SIDECAR
+                    | ".launch.lock"
+                    | ".run.lock"
+                    | ".inference.lock"
+                    | "process.stderr"
+                    | "failure-report.json"
+            )
         ) {
             return Ok(false);
         }
@@ -1434,10 +1961,24 @@ fn read_sidecar(root: &Path) -> CliResult<Value> {
 }
 
 fn live_run_lock(root: &Path) -> CliResult<bool> {
-    match AdvisoryLock::is_held(&root.join(".run.lock")) {
+    live_kernel_lock(root, ".run.lock", "run")
+}
+
+fn live_inference_lock(root: &Path) -> CliResult<bool> {
+    live_kernel_lock(root, ".inference.lock", "inference")
+}
+
+fn training_status_active(root: &Path) -> CliResult<bool> {
+    Ok(live_run_lock(root)? && !live_inference_lock(root)?)
+}
+
+fn live_kernel_lock(root: &Path, filename: &str, kind: &str) -> CliResult<bool> {
+    match AdvisoryLock::is_held(&root.join(filename)) {
         Ok(held) => Ok(held),
         Err(LockError::Contended) => Ok(true),
-        Err(LockError::RecoveryFailure(kind)) => Err(format!("run lock recovery failed: {kind:?}")),
+        Err(LockError::RecoveryFailure(error_kind)) => {
+            Err(format!("{kind} lock recovery failed: {error_kind:?}"))
+        }
     }
 }
 
@@ -1646,7 +2187,7 @@ fn report(error: impl std::fmt::Display) -> i32 {
 
 fn print_help() {
     eprintln!(
-        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json] [--detach]"
+        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
     );
 }
 
@@ -1786,5 +2327,118 @@ mod tests {
             ..ProcessIdentity::current().unwrap()
         };
         assert!(!missing.is_same_process_alive().unwrap());
+    }
+
+    #[test]
+    fn generate_arguments_require_both_artifact_hashes_and_reject_duplicates() {
+        let scratch = Scratch::new("generate-arguments");
+        let root = scratch.0.join("artifacts");
+        let mut valid = vec![
+            "generate".to_owned(),
+            "--config".to_owned(),
+            scratch.0.join("experiment.json").display().to_string(),
+            "--artifact-root".to_owned(),
+            root.display().to_string(),
+            "--prompt".to_owned(),
+            "--help".to_owned(),
+            "--max-tokens".to_owned(),
+            "4".to_owned(),
+            "--seed".to_owned(),
+            "7".to_owned(),
+            "--checkpoint-sha256".to_owned(),
+            "ab".repeat(32),
+            "--tokenizer-sha256".to_owned(),
+            "cd".repeat(32),
+        ];
+        let parsed = parse_args(valid.clone()).unwrap();
+        let generation = parsed.generate.unwrap();
+        assert_eq!(generation.prompt, "--help");
+        assert_eq!(generation.max_tokens, 4);
+        assert_eq!(generation.seed, 7);
+
+        valid.extend(["--temperature".to_owned(), "1.0".to_owned()]);
+        valid.extend(["--temperature".to_owned(), "2.0".to_owned()]);
+        assert!(
+            matches!(parse_args(valid), Err(ref error) if error.contains("unknown or duplicate argument"))
+        );
+
+        let missing_identity = vec![
+            "generate".to_owned(),
+            "--config".to_owned(),
+            scratch.0.join("experiment.json").display().to_string(),
+            "--artifact-root".to_owned(),
+            root.display().to_string(),
+            "--prompt".to_owned(),
+            "test".to_owned(),
+            "--max-tokens".to_owned(),
+            "1".to_owned(),
+            "--seed".to_owned(),
+            "0".to_owned(),
+        ];
+        assert!(matches!(
+            parse_args(missing_identity),
+            Err(ref error) if error.contains("--checkpoint-sha256 is required")
+        ));
+    }
+
+    #[test]
+    fn inference_holds_shared_lineage_lock_without_masquerading_as_training() {
+        let scratch = Scratch::new("generate-lineage-lock");
+        let root = scratch.0.join("artifacts");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let lock = acquire_generation_lineage_lock(&root).unwrap();
+        assert!(live_inference_lock(&root).unwrap());
+        assert!(live_run_lock(&root).unwrap());
+        assert!(!training_status_active(&root).unwrap());
+        assert!(matches!(
+            AdvisoryLock::acquire(&root.join(".run.lock")),
+            Err(LockError::Contended)
+        ));
+        assert!(reject_training_during_inference(&root).is_err());
+        drop(lock);
+        assert!(!live_inference_lock(&root).unwrap());
+        assert!(reject_training_during_inference(&root).is_ok());
+        assert!(!live_run_lock(&root).unwrap());
+
+        let training = AdvisoryLock::acquire(&root.join(".run.lock")).unwrap();
+        assert!(acquire_generation_lineage_lock(&root).is_err());
+        assert!(training_status_active(&root).unwrap());
+        drop(training);
+    }
+
+    #[test]
+    fn inference_limits_reject_oversized_cli_caps_and_expired_preparation_time() {
+        assert!(validate_inference_memory_cap(ResourceLimits::MAX_BYTES).is_ok());
+        assert!(validate_inference_memory_cap(ResourceLimits::MAX_BYTES + 1).is_err());
+        assert!(validate_inference_runtime_cap(15, 15).is_ok());
+        assert!(validate_inference_runtime_cap(16, 15).is_err());
+        assert!(validate_inference_runtime_cap(121, 121).is_err());
+        assert!(remaining_runtime(std::time::Instant::now(), Duration::ZERO).is_err());
+        assert!(remaining_runtime(std::time::Instant::now(), Duration::from_secs(1)).is_ok());
+    }
+
+    #[test]
+    fn unowned_lineage_lock_errors_do_not_publish_startup_failure() {
+        assert!(!should_publish_startup_failure(
+            &TrainingError::RunLockContended
+        ));
+        assert!(!should_publish_startup_failure(
+            &TrainingError::RunLockRecoveryFailure(std::io::ErrorKind::PermissionDenied)
+        ));
+        assert!(should_publish_startup_failure(
+            &TrainingError::InvalidConfiguration
+        ));
+    }
+
+    #[test]
+    fn subcommand_help_is_successful_without_consuming_prompt_text() {
+        assert!(is_help_request(&["run".into(), "--help".into()]));
+        assert!(is_help_request(&["generate".into(), "-h".into()]));
+        assert!(!is_help_request(&[
+            "generate".into(),
+            "--prompt".into(),
+            "--help".into()
+        ]));
     }
 }
