@@ -17,7 +17,7 @@
 
 This demonstrates a journal recovery/validation defect. It does not demonstrate that optimizer work was admitted after the runtime cap or that training exceeded an operation admission check. The journal currently preserves actual elapsed runtime, which is required to avoid refunds.
 
-The remediation must preserve the recorded elapsed value and every existing limit. A zero-reservation journal whose active time exceeds the cap must remain inspectable and resumable as exhausted state; a new attempt must be rejected with typed `RuntimeLimit`. A positive reservation that would place active plus reserved runtime over the cap must remain invalid. No runtime clamping, refund, or cap increase is acceptable.
+The remediation must preserve the recorded elapsed value and every existing limit. A zero-reservation journal whose active time exceeds the cap must remain inspectable and reopenable as exhausted state; a subsequent training attempt must be rejected with typed `RuntimeLimit`. A positive reservation that would place active plus reserved runtime over the cap must remain invalid. No runtime clamping, refund, or cap increase is acceptable.
 
 ## H2 context
 
@@ -25,8 +25,8 @@ The exact H2 source `58cfa47498adffdfb2b0991982d043e3c56e2338` passed Foundation
 
 ## Correction candidate
 
-The validator now permits active runtime above the cap only when the outstanding reservation is zero. The existing `begin_attempt` admission path then computes no remaining runtime and returns `RuntimeLimit` without changing the measured counter. Positive reservations that put active plus reserved runtime over the cap remain invalid.
+The validator now permits active runtime above the cap only when the outstanding reservation is zero. Journal inspection and reopening succeed, while the existing `begin_attempt` admission path computes no remaining runtime and returns `RuntimeLimit` before trainer model restoration or optimizer work. Positive reservations that put active plus reserved runtime over the cap remain invalid.
 
-The replacement regression control verifies that the overrun is inspectable and reopenable, that actual runtime and zero reservation persist, that a new attempt returns the typed limit error without refunding or clamping the recorded value, and that an over-cap positive reservation remains rejected. All seven journal unit tests and all-target training-crate Clippy pass locally. Exact correction-head Foundation CI and separate independent review are pending.
+The replacement regression control verifies that the overrun is inspectable and journal-reopenable, that actual runtime and zero reservation persist, that a subsequent training attempt returns the typed limit error without refunding or clamping the recorded value, and that an over-cap positive reservation remains rejected. All seven journal unit tests and all-target training-crate Clippy pass locally. Independent source review and exact correction-head Foundation CI passed at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`; the CI verifies the source correction before this report's wording update.
 
 This candidate does not certify itself and does not authorize training dispatch.
