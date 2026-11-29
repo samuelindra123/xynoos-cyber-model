@@ -449,6 +449,7 @@ def build():
     answer_start_unaligned_rows = []
     answer_end_boundary_positions = {}
     answer_bearing_target_positions = {}
+    class_completion_token_ids = {}
     expansions = token_expansions(merges)
     for row in documents:
         task = families[row["document_id"]]
@@ -484,6 +485,15 @@ def build():
         prompt_end = task["prompt_completion_start_byte_offset"]
         if prompt_end != tag_start + len(task["tag"]) or prompt_end > target_start:
             raise ValueError(f"generation prompt boundary is not immediately after its tag: {row['document_id']}")
+        completion = data[prompt_end:target_end]
+        if completion != b"=" + target_bytes:
+            raise ValueError(f"class completion must begin with the shared delimiter: {row['document_id']}")
+        completion_tokens = encode(completion, merges)
+        if len(completion_tokens) != 1:
+            raise ValueError(f"class completion must be exactly one BPE token: {row['document_id']}")
+        existing_token = class_completion_token_ids.setdefault(task["target"], completion_tokens[0])
+        if existing_token != completion_tokens[0]:
+            raise ValueError(f"class completion token identity is inconsistent: {row['document_id']}")
         if str(values["integer"]).encode("ascii") not in data[:prompt_end]:
             raise ValueError(f"generation prompt truncates its parity operand: {row['document_id']}")
         answer_start_boundary = byte_boundary_token_index(tokens, target_start, expansions)
@@ -761,6 +771,11 @@ def build():
         "unique_neutral_casefold_tags": True,
         "tag_categories_balanced_by_template_and_answer": True,
         "completion_delimiter_uniform_across_splits": "=",
+        "class_completion_token_ids": {
+            f"={label}": class_completion_token_ids[label]
+            for label in sorted(class_completion_token_ids)
+        },
+        "class_completion_is_one_bpe_token_for_every_row": True,
         "generation_prompt_is_token_boundary_safe": True,
         "controlled_rule": "even if integer modulo 2 is 0; otherwise odd",
         "template_overlap_between_splits": {

@@ -2239,11 +2239,40 @@ mod tests {
             .fit_bpe(Split::Train, 32, TokenizerLimits::MAX)
             .unwrap();
         let config = training_stream_config(TokenizerLimits::MAX);
+        let audit: Value = serde_json::from_slice(
+            &fs::read(repository.join("../../tools/fixtures/task006-objective-a-v4-audit.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        let task_index: Value =
+            serde_json::from_slice(&fs::read(dataset_root.join("task-index.json")).unwrap())
+                .unwrap();
+        let validation_tasks: Vec<Value> = task_index["examples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|task| task["split"] == "validation")
+            .cloned()
+            .collect();
+        let model = xynoos_transformer::Transformer::new(
+            xynoos_transformer::Config::RESEARCH_CANDIDATE,
+            fitted.model(),
+            107,
+            ResourceLimits::default(),
+        )
+        .unwrap();
         assert_eq!(config.batch.sequence_length, 32);
         assert_eq!(config.batch.stride, 32);
         assert_eq!(config.batch.batch_size, 1);
         assert!(matches!(config.batch.tail, Tail::Pad));
 
+        let mut class_token_ids = std::collections::BTreeMap::new();
+        let mut validation_examples = 0_usize;
+        let mut exact_class_tokens = 0_usize;
+        let mut class_token_nll = 0.0_f64;
+        let mut full_sequence_weighted_loss = 0.0_f64;
+        let mut validation_supervised_tokens = 0_u64;
+        let mut validation_forward_work = 0_u64;
         for (split, expected_batches) in [(Split::Train, 40), (Split::Validation, 12)] {
             let mut source = dataset.fitted_batches(split, &fitted, config).unwrap();
             let mut batches = 0;
@@ -2259,6 +2288,92 @@ mod tests {
                     batch.target()[valid_positions - 1],
                     xynoos_tokenizer::SpecialToken::Eos.id()
                 );
+                if split == Split::Validation {
+                    let task = &validation_tasks[batches];
+                    let task_id = task["document_id"].as_str().unwrap();
+                    let record = dataset
+                        .records()
+                        .iter()
+                        .find(|record| record.document_id == task_id)
+                        .unwrap();
+                    let payload = fs::read(dataset_root.join(&record.payload_path)).unwrap();
+                    let prompt_end = task["prompt_completion_start_byte_offset"]
+                        .as_u64()
+                        .unwrap() as usize;
+                    let target_end = task["target_end_byte_offset"].as_u64().unwrap() as usize;
+                    let prompt = fitted
+                        .model()
+                        .encode_with_specials(
+                            &payload[..prompt_end],
+                            Boundaries {
+                                bos: true,
+                                eos: false,
+                            },
+                            TokenizerLimits::MAX,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        prompt.len(),
+                        task["generation_prompt_prefix_bpe_tokens"]
+                            .as_u64()
+                            .unwrap() as usize
+                            + 1
+                    );
+                    let completion = fitted
+                        .model()
+                        .encode_bytes(&payload[prompt_end..target_end], TokenizerLimits::MAX)
+                        .unwrap();
+                    assert_eq!(completion.len(), 1);
+                    let label = task["target"].as_str().unwrap();
+                    let token_id = completion[0];
+                    if let Some(previous) = class_token_ids.insert(label.to_owned(), token_id) {
+                        assert_eq!(previous, token_id);
+                    }
+                    let completion_text = format!("={label}");
+                    assert_eq!(
+                        audit["class_completion_token_ids"][&completion_text]
+                            .as_u64()
+                            .unwrap() as u32,
+                        token_id
+                    );
+
+                    let evaluation = model.evaluate_batch(&batch).unwrap();
+                    let metrics = evaluation.metrics().unwrap();
+                    validation_forward_work += metrics.forward_work as u64;
+                    let logits = evaluation.logits();
+                    assert_eq!(logits.shape(), [1, MODEL_T, 292]);
+                    let prompt_position = task["generation_prompt_prefix_bpe_tokens"]
+                        .as_u64()
+                        .unwrap() as usize;
+                    let start = prompt_position * 292;
+                    let next_token_logits = &logits.data()[start..start + 292];
+                    assert!(next_token_logits.iter().all(|value| value.is_finite()));
+                    let maximum = next_token_logits
+                        .iter()
+                        .copied()
+                        .map(f64::from)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let log_partition = maximum
+                        + next_token_logits
+                            .iter()
+                            .map(|value| (f64::from(*value) - maximum).exp())
+                            .sum::<f64>()
+                            .ln();
+                    let nll = log_partition - f64::from(next_token_logits[token_id as usize]);
+                    assert!(nll.is_finite() && nll >= 0.0);
+                    class_token_nll += nll;
+                    let predicted = next_token_logits
+                        .iter()
+                        .enumerate()
+                        .max_by(|left, right| left.1.total_cmp(right.1))
+                        .unwrap()
+                        .0 as u32;
+                    exact_class_tokens += usize::from(predicted == token_id);
+                    let supervised = loss.iter().map(|&value| u64::from(value)).sum::<u64>();
+                    full_sequence_weighted_loss += f64::from(evaluation.loss()) * supervised as f64;
+                    validation_supervised_tokens += supervised;
+                    validation_examples += 1;
+                }
                 supervised_targets += loss.iter().map(|&value| usize::from(value)).sum::<usize>();
                 batches += 1;
             }
@@ -2267,6 +2382,28 @@ mod tests {
             assert_eq!(source.stats().batches, expected_batches);
             assert_eq!(source.stats().dropped_tails, 0);
         }
+        assert_eq!(validation_examples, 12);
+        assert_eq!(class_token_ids.len(), 2);
+        assert_eq!(
+            class_token_ids["even"],
+            audit["class_completion_token_ids"]["=even"]
+                .as_u64()
+                .unwrap() as u32
+        );
+        assert_eq!(
+            class_token_ids["odd"],
+            audit["class_completion_token_ids"]["=odd"]
+                .as_u64()
+                .unwrap() as u32
+        );
+        assert_eq!(validation_supervised_tokens, 197);
+        eprintln!(
+            "TASK006_I_V4_BASELINE seed=107 validation_examples={validation_examples} completion_token_nll={:.9} greedy_exact_class_tokens={exact_class_tokens}/{validation_examples} full_sequence_token_weighted_cross_entropy={:.9} supervised_tokens={validation_supervised_tokens} forward_work={validation_forward_work} completion_token_ids==even:{};=odd:{}",
+            class_token_nll / validation_examples as f64,
+            full_sequence_weighted_loss / validation_supervised_tokens as f64,
+            class_token_ids["even"],
+            class_token_ids["odd"],
+        );
     }
 
     #[test]

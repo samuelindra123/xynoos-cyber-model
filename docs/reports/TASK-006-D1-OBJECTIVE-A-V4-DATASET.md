@@ -8,7 +8,7 @@
 - Manifest SHA-256: `684b71b41a543b0dd45eae3f87953f39a20982b408aff240d1cdf64d9d36f5e5`
 - Tokenizer artifact SHA-256: `654f446377862d9dd003c8551be24dc51c77641077229c072737d7426090da92`
 - Tokenizer fit record SHA-256: `c03d6d78a56aca068a34a424bbb130e5ae18e61b70c59342c0811b1386d83221`
-- Independent audit fixture SHA-256: `610f0f9b4013f73737ef964857b5717214236e073cf5415fbf49e3ff4347c8a4`
+- Independent audit fixture SHA-256: `1d18614854491f567001b5138e029596d6347e81f4f5dc484043078e6441957c`
 
 ## Construction and checks
 
@@ -22,7 +22,7 @@ The separate standard-library audit recomputes provenance, hashes, split assignm
 
 Payloads encode to 5–18 BPE tokens. The runtime adds BOS and EOS and emits one padded `B=1, T=32` sample per document. Full-stream supervised target counts are 274 training, 197 validation, and 114 test positions. The Objective A data test verifies train-only tokenizer identity, EOS placement, padding and loss masks, zero dropped tails, all rows yielded, and exact deterministic batch replay. A second test exercises the production CLI stream configuration on the v4 train and validation splits without constructing a trainer or performing an optimizer update; it confirms 40 and 12 nonempty batches respectively.
 
-The label text begins inside a BPE token in all 64 rows because the delimiter and label may merge. Strict answer-only loss is therefore unavailable. The predeclared primary metric remains full-sequence, token-weighted validation cross-entropy. Generated class accuracy may be reported separately using the verified generation prompts; it must not be described as answer-only training loss.
+The label text begins inside a BPE token in all 64 rows because the delimiter and label may merge, so strict label-only training loss is unavailable. However, each complete first continuation (`=even` or `=odd`) is exactly one BPE token, with stable IDs 276 and 277, in all rows. The primary controlled-task metric can therefore be full-vocabulary next-token negative log likelihood for that completion token at each verified validation prompt, with exact greedy first-token class accuracy reported alongside it. Full-sequence token-weighted validation cross-entropy remains a secondary language-modeling metric. Neither metric is evidence of cybersecurity capability or broad generalization.
 
 ## Limits and disposition
 
@@ -30,4 +30,4 @@ This is an AI-authored synthetic software control with one task family, one sour
 
 The dataset supports preparation of a narrow controlled parity-learning experiment after the remaining scientific, resource, persistence, provider, engine acceptance, and run authorization gates pass. It cannot establish statistical generalization, broad reasoning, cybersecurity knowledge, or production capability. V3 remains a historical software control and is not admitted for rule-learning evaluation because of its semantic progression split defect and previously observed public test.
 
-No baseline evaluation, optimizer update, experiment dispatch, or trained artifact was produced during this dataset remediation. The next data action is an independent review of this exact revision, followed by the frozen experiment protocol and unchanged-weight validation baseline.
+The zero-update baseline control was exercised on the current worktree after `04473a0`; it has not yet been repeated against a clean commit. With native random initialization seed 107, the 12 validation prompts produced completion-token NLL `5.766701540`, greedy exact class accuracy `0/12`, full-sequence token-weighted cross-entropy `5.754650636`, and `802,409,448` measured forward-work units. The run did not read the public test, construct a trainer, or update weights. Re-run the control after committing the current stream fixture and audit changes, then bind these measurements to that clean source revision. No training dispatch or trained artifact was produced.

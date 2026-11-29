@@ -341,6 +341,11 @@
   "assessment": "authored-synthetic-parity-control-only",
   "bpe_payload_token_count_max": 18,
   "bpe_payload_token_count_min": 5,
+  "class_completion_is_one_bpe_token_for_every_row": true,
+  "class_completion_token_ids": {
+    "=even": 276,
+    "=odd": 277
+  },
   "completion_delimiter_uniform_across_splits": "=",
   "controlled_rule": "even if integer modulo 2 is 0; otherwise odd",
   "cross_split_near_duplicate_pair_classes": {
