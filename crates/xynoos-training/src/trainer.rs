@@ -516,6 +516,8 @@ impl<S: BatchSource> Trainer<S> {
         // interruption during serialization never refunds that work.
         if resume.is_none() {
             trainer.charge_auxiliary_work(CHECKPOINT_IO_WORK)?;
+            #[cfg(test)]
+            h2_interrupt_process_at("after-step-zero-precharge");
             trainer.write_checkpoint_inner()?;
             #[cfg(test)]
             h2_interrupt_process_at("after-step-zero-publication");
@@ -1920,7 +1922,7 @@ mod tests {
             let order = identity.data_order_identity();
             let source = || VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
             match mode.as_str() {
-                "after-journal" | "after-step-zero" => {
+                "after-journal" | "after-precharge" | "after-step-zero" => {
                     let result = Trainer::new(
                         &root,
                         identity,
@@ -1946,6 +1948,20 @@ mod tests {
                     .unwrap();
                     assert_eq!(trainer.counters().completed_updates, 0);
                     drop(trainer);
+                }
+                "resume-and-run" => {
+                    let mut trainer = Trainer::resume(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        source(),
+                        StopToken::new(),
+                    )
+                    .unwrap();
+                    let report = trainer.run(None).unwrap();
+                    assert_eq!(report.stop_reason, StopReason::ScheduleComplete);
+                    assert_eq!(report.counters.completed_updates, 2);
                 }
                 "resume-contender" => {
                     assert!(matches!(
@@ -2035,6 +2051,60 @@ mod tests {
         assert!(abandoned_journal.active_runtime_ns >= initial_journal.reserved_runtime_ns);
         assert!(before_publication.join(".run.lock").is_file());
         fs::remove_dir_all(before_publication).unwrap();
+
+        let after_precharge = root("h2-interrupt-after-work-precharge");
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "after-precharge")
+            .env("XYNOOS_H2_CHILD_ROOT", &after_precharge)
+            .env("XYNOOS_H2_INTERRUPT_AT", "after-step-zero-precharge")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait_child_bounded(&mut child, "interrupt after step-zero work precharge");
+        assert_eq!(status.code(), Some(86));
+        assert!(!after_precharge.join("checkpoint.xyckpt").exists());
+        assert!(after_precharge.join(".run.lock").is_file());
+        assert!(!crate::AdvisoryLock::is_held(&after_precharge.join(".run.lock")).unwrap());
+        let precharged_journal =
+            RunJournal::inspect(&after_precharge, config.digest(&identity), config.limits())
+                .unwrap();
+        assert_eq!(precharged_journal.cumulative_work, CHECKPOINT_IO_WORK);
+        assert_eq!(precharged_journal.checkpoint_sequence, 0);
+        assert!(precharged_journal.reserved_runtime_ns > 0);
+        assert!(matches!(
+            Trainer::resume(
+                &after_precharge,
+                identity.clone(),
+                config,
+                &tokenizer,
+                VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                StopToken::new(),
+            ),
+            Err(TrainingError::Checkpoint("resume_checkpoint_missing"))
+        ));
+        assert!(matches!(
+            Trainer::new(
+                &after_precharge,
+                identity.clone(),
+                config,
+                &tokenizer,
+                VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                StopToken::new(),
+            ),
+            Err(TrainingError::Checkpoint("lineage_exists_use_resume"))
+        ));
+        let after_failed_reuse =
+            RunJournal::inspect(&after_precharge, config.digest(&identity), config.limits())
+                .unwrap();
+        assert_eq!(after_failed_reuse.cumulative_work, CHECKPOINT_IO_WORK);
+        assert_eq!(after_failed_reuse.reserved_runtime_ns, 0);
+        assert!(after_failed_reuse.active_runtime_ns >= precharged_journal.reserved_runtime_ns);
+        assert!(after_precharge.join(".run.lock").is_file());
+        fs::remove_dir_all(after_precharge).unwrap();
 
         let after_publication = root("h2-interrupt-after-step-zero");
         let mut child = Command::new(&exe)
@@ -2246,6 +2316,125 @@ mod tests {
         );
         assert!(after_publication.join(".run.lock").is_file());
         fs::remove_dir_all(after_publication).unwrap();
+
+        let interrupted_trajectory = root("h2-process-resumed-trajectory");
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "after-step-zero")
+            .env("XYNOOS_H2_CHILD_ROOT", &interrupted_trajectory)
+            .env("XYNOOS_H2_INTERRUPT_AT", "after-step-zero-publication")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait_child_bounded(&mut child, "create interrupted trajectory checkpoint");
+        assert_eq!(status.code(), Some(86));
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "resume-and-run")
+            .env("XYNOOS_H2_CHILD_ROOT", &interrupted_trajectory)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(
+            wait_child_bounded(&mut child, "resume and complete interrupted trajectory").success(),
+            "process-resumed trajectory failed"
+        );
+        let resumed =
+            CheckpointCodec::load(&interrupted_trajectory, &identity, config, &tokenizer).unwrap();
+        let resumed_report: Value = serde_json::from_slice(
+            &fs::read(interrupted_trajectory.join("final-report.json")).unwrap(),
+        )
+        .unwrap();
+
+        let uninterrupted_trajectory = root("h2-uninterrupted-trajectory");
+        let mut control = Trainer::new(
+            &uninterrupted_trajectory,
+            identity.clone(),
+            config,
+            &tokenizer,
+            VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+            StopToken::new(),
+        )
+        .unwrap();
+        let control_report = control.run(None).unwrap();
+        assert_eq!(control_report.stop_reason, StopReason::ScheduleComplete);
+        let control_state = state_bits(&control);
+        let control_data =
+            CheckpointCodec::load(&uninterrupted_trajectory, &identity, config, &tokenizer)
+                .unwrap();
+
+        let resumed_parameters: Vec<Vec<u32>> = resumed
+            .parameters
+            .iter()
+            .map(|values| values.iter().map(|value| value.to_bits()).collect())
+            .collect();
+        assert_eq!(resumed_parameters, control_state.0);
+        let resumed_moments: Vec<Vec<u32>> = resumed
+            .first_moments
+            .iter()
+            .chain(&resumed.second_moments)
+            .map(|values| values.iter().map(|value| value.to_bits()).collect())
+            .collect();
+        assert_eq!(resumed_moments, control_state.1);
+        assert_eq!(resumed.optimizer_step, control_state.2);
+        assert_eq!(resumed.beta1_power.to_bits(), control_state.3);
+        assert_eq!(resumed.beta2_power.to_bits(), control_state.4);
+        assert_eq!(resumed.cursor, control_data.cursor);
+        assert_eq!(
+            resumed.next_batch_identity,
+            control_data.next_batch_identity
+        );
+        assert_eq!(
+            resumed.counters.committed_cursor,
+            control_data.counters.committed_cursor
+        );
+        assert_eq!(
+            resumed.counters.committed_consumed_tokens,
+            control_data.counters.committed_consumed_tokens
+        );
+        assert_eq!(
+            resumed.counters.committed_supervised_tokens,
+            control_data.counters.committed_supervised_tokens
+        );
+        assert_eq!(
+            resumed.counters.completed_updates,
+            control_data.counters.completed_updates
+        );
+        assert_eq!(
+            resumed.counters.attempted_updates,
+            control_data.counters.attempted_updates
+        );
+        assert_eq!(
+            resumed_report["last_loss"].as_f64().unwrap().to_bits(),
+            control_report.last_loss.unwrap().to_bits()
+        );
+        assert_eq!(
+            resumed_report["last_parameter_update_norm"]
+                .as_f64()
+                .unwrap()
+                .to_bits(),
+            control_report.last_update_norm.unwrap().to_bits()
+        );
+        assert_eq!(
+            resumed_report["stop_reason"],
+            control_report.stop_reason.as_str()
+        );
+        assert!(
+            resumed.counters.cumulative_work > control_data.counters.cumulative_work,
+            "resume I/O must remain charged separately from trajectory identity"
+        );
+        assert!(
+            resumed.counters.cumulative_runtime_ns > control_data.counters.cumulative_runtime_ns,
+            "recovered runtime reservation must remain charged separately from trajectory identity"
+        );
+        fs::remove_dir_all(interrupted_trajectory).unwrap();
+        fs::remove_dir_all(uninterrupted_trajectory).unwrap();
     }
 
     #[test]
