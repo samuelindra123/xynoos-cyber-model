@@ -6,7 +6,7 @@
 
 **Active branch:** `fix/task-006-h3-journal-runtime-overrun`.
 
-**H PRs:** [#30](https://github.com/samuelindra123/xynoos-cyber-model/pull/30) (TASK 006-H implementation) and [#31](https://github.com/samuelindra123/xynoos-cyber-model/pull/31) (H2 audit, draft stacked on H). H2 exact-head Foundation CI run [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477) passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`.
+**H PRs:** [#30](https://github.com/samuelindra123/xynoos-cyber-model/pull/30) (TASK 006-H implementation), [#31](https://github.com/samuelindra123/xynoos-cyber-model/pull/31) (H2 audit), and [#32](https://github.com/samuelindra123/xynoos-cyber-model/pull/32) (H3 defect reproduction and correction, draft stacked on H2). H2 exact-head Foundation CI run [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477) passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`. H3 evidence commit `4b93b91afebf1157b08a8c02ec69a234b2ef92ce` exact-head Foundation CI run [46278796458](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278796458) passed.
 
 ## Completed
 
@@ -21,7 +21,8 @@
 - Existing tests cover deterministic step-zero parameter recovery and later bitwise resume, but the H report explicitly does not verify process-level interruption at the initial publication boundary.
 - Existing checkpoint fault injection distinguishes failure before rename from post-rename publication uncertainty. It does not currently exercise an injected stream serialization/write error, flush/file-sync error, or actual directory-sync error as separate boundaries.
 - Independent H2 review passed the local A–E checkpoint controls at `58cfa47`; exact-head Foundation CI passed. Prepublication recovery remains fail-closed; owner-directed abandonment remains the documented contract.
-- H3 defect reproduced by `reproduces_elapsed_runtime_overrun_journal_self_rejection`: `sync_runtime` persists elapsed time above the configured one-second lineage cap with zero reservation; after clean lock release, `RunJournal::inspect` rejects the checksum-valid journal as `run_journal_counter_progression`. This is a journal recovery/validation defect, not evidence that an optimizer update exceeded its admission check. See `TASK-006-H3-JOURNAL-RUNTIME-OVERRUN.md`.
+- H3 defect reproduced on frozen H2 source by `reproduces_elapsed_runtime_overrun_journal_self_rejection`: `sync_runtime` persists elapsed time above the configured one-second lineage cap with zero reservation; after clean lock release, `RunJournal::inspect` rejects the checksum-valid journal as `run_journal_counter_progression`. This is a journal recovery/validation defect, not evidence that an optimizer update exceeded its admission check. See `TASK-006-H3-JOURNAL-RUNTIME-OVERRUN.md`.
+- Narrow H3 correction is implemented locally: the validator permits over-cap active runtime only with zero reservation; inspection and reopening preserve the actual elapsed counter, a new attempt returns typed `RuntimeLimit`, and positive over-cap reservations remain rejected. Seven journal tests and all-target training-crate Clippy pass locally. Exact correction-head CI and separate review are pending.
 - Off-host private recovery and process-disconnect recovery remain unverified and are not authorized for external transfer.
 
 ## H2 audit work added
@@ -40,13 +41,15 @@
 - Reproduced deterministically on the H2 code using a test-adjusted monotonic start instant; no sleep or timing race is involved.
 - The writer preserves measured elapsed runtime, sets the exhausted reservation to zero, and atomically writes a valid checksum journal. The read-side validator then rejects `active_runtime_ns > max_runtime` even when there is no outstanding reservation.
 - Expected safe behavior after correction: preserve actual over-limit runtime; permit inspection/recovery of an exhausted, zero-reservation journal; reject another attempt with typed `RuntimeLimit`; do not clamp/refund elapsed time or increase any limit.
-- The reproduction test is currently committed separately from remediation so its evidence and the frozen H2 behavior remain reviewable.
+- Defect reproduction is preserved as the first H3 commit, `4b93b91`, before the production correction.
+- The correction regression uses the same deterministic elapsed-time control and verifies inspection, resume, typed no-more-runtime rejection, preserved counters, and fail-closed positive reservation validation.
+- `CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 cargo test -p xynoos-training --locked --offline --lib journal::tests:: -- --show-output`: 7 passed. All-target training-crate Clippy with warnings denied passed. Exact-head evidence-revision Foundation CI [46278796458](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278796458) passed on the defect-only commit, before the correction.
 
-## Remaining H2 work
+## Remaining program work
 
-- Commit and push the isolated defect reproduction, then run exact-head Foundation CI on the H3 evidence revision.
-- Implement only the narrow validator/recovery correction, add tests for inspection, reopening, no further attempt admission, and preserved counters, then obtain a separate review.
+- Commit/push the H3 correction and obtain exact-head Foundation CI plus separate independent review.
 - Complete `docs/reports/TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md` with exact source, CI, review, and verdict after H3 disposition.
+- Continue engine consolidation, experiment preparation, private persistence/provider readiness, and native inference work on eligible branches. Real training remains authorization-gated.
 
 ## Dependency and authorization status
 
@@ -58,4 +61,4 @@
 
 ## Next executable action
 
-Commit/push the H3 reproduction evidence and obtain exact-head CI; then remediate and request independent review. Do not dispatch training or transfer artifacts.
+Commit/push the H3 correction, verify exact-head Foundation CI, and request separate review. Then continue all nondependent preparation and native inference; do not dispatch training or transfer artifacts.
