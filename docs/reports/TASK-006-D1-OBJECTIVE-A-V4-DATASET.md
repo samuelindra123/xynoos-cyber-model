@@ -9,6 +9,7 @@
 - Tokenizer artifact SHA-256: `654f446377862d9dd003c8551be24dc51c77641077229c072737d7426090da92`
 - Tokenizer fit record SHA-256: `c03d6d78a56aca068a34a424bbb130e5ae18e61b70c59342c0811b1386d83221`
 - Independent audit fixture SHA-256: `1d18614854491f567001b5138e029596d6347e81f4f5dc484043078e6441957c`
+- Unchanged-weight baseline control source: `c15bf6bf5eaa78f0ca5802ddd03abb736ea77e08`
 
 ## Construction and checks
 
@@ -30,4 +31,4 @@ This is an AI-authored synthetic software control with one task family, one sour
 
 The dataset supports preparation of a narrow controlled parity-learning experiment after the remaining scientific, resource, persistence, provider, engine acceptance, and run authorization gates pass. It cannot establish statistical generalization, broad reasoning, cybersecurity knowledge, or production capability. V3 remains a historical software control and is not admitted for rule-learning evaluation because of its semantic progression split defect and previously observed public test.
 
-The zero-update baseline control was exercised on the current worktree after `04473a0`; it has not yet been repeated against a clean commit. With native random initialization seed 107, the 12 validation prompts produced completion-token NLL `5.766701540`, greedy exact class accuracy `0/12`, full-sequence token-weighted cross-entropy `5.754650636`, and `802,409,448` measured forward-work units. The run did not read the public test, construct a trainer, or update weights. Re-run the control after committing the current stream fixture and audit changes, then bind these measurements to that clean source revision. No training dispatch or trained artifact was produced.
+The clean-source, zero-update baseline control used the native Transformer with random initialization seed 107. On all 12 validation prompts, completion-token NLL was `5.766701540`, greedy exact class accuracy was `0/12`, full-sequence token-weighted cross-entropy was `5.754650636`, and measured model forward work was `802,409,448` units. The model's weights were unchanged. The control did not read the public test, construct a trainer, or apply an optimizer update. This is the reproducible initial baseline, not a training result or a quality threshold. No training dispatch or trained artifact was produced.
