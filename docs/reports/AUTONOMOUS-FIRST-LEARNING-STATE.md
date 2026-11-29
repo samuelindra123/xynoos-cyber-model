@@ -4,11 +4,13 @@
 
 **Current branch:** `feat/task-006-i-objective-a-v4-pilot`
 
-**Current branch base:** `213cb13280a788b15e79e0655cc3e7fbdc5ab9a4` (TASK 007 candidate; data work is not yet committed).
+**TASK 007 parent candidate:** `213cb13280a788b15e79e0655cc3e7fbdc5ab9a4`.
+
+**Objective A v4 implementation commit:** `946289e` (committed locally; awaiting push and exact-head CI).
 
 **Draft PRs:** [#33 TASK 007 native inference](https://github.com/samuelindra123/xynoos-cyber-model/pull/33), stacked on TASK 006-H3; [#32 TASK 006-H3 journal runtime recovery](https://github.com/samuelindra123/xynoos-cyber-model/pull/32). Neither is merged.
 
-**TASK 007 CI:** exact-head Foundation run [46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348) passed at `ca77170b6ae02bcea48d26dace558ac07b9a881e`. The later report/state-only commit `213cb13` has exact-head run [46289814311](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46289814311) pending final status at this update.
+**TASK 007 CI:** exact-head Foundation run [46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348) passed at `ca77170b6ae02bcea48d26dace558ac07b9a881e`. The later report/state-only commit `213cb13` passed exact-head run [46289814311](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46289814311).
 
 ## Completed evidence
 
@@ -31,4 +33,4 @@
 
 ## Next executable action
 
-Run the v4 generator and independent audit in check mode, format and run the focused Rust test, inspect the full diff, and obtain separate read-only review of the exact candidate. Then push the scoped branch, create/update its draft PR and obtain exact-head Foundation CI. Continue workload, external revision binding, persistence and experiment-bundle preparation independently of the training gate. Keep synthetic inference work eligible while no trained artifact is available.
+Push the v4 implementation commit, create its draft PR against the TASK 007 candidate, and obtain exact-head Foundation CI and separate read-only review. Continue workload, external revision binding, persistence and experiment-bundle preparation independently of the training gate. Keep synthetic inference work eligible while no trained artifact is available.
