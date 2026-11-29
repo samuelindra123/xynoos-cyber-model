@@ -344,7 +344,7 @@ fn validate_progress(
         || progress.cumulative_work > limits.cumulative_work()
         || progress.attempted_updates > limits.max_updates()
         || progress.reserved_runtime_ns > duration_ns(limits.max_attempt_runtime())?
-        || active_and_reserved > max_runtime
+        || (progress.reserved_runtime_ns != 0 && active_and_reserved > max_runtime)
     {
         return Err(TrainingError::Checkpoint("run_journal_counter_progression"));
     }
@@ -554,6 +554,78 @@ mod tests {
             Err(TrainingError::Checkpoint("run_journal_counter_progression"))
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exhausted_runtime_journal_is_recoverable_but_cannot_start_another_attempt() {
+        let overrun_root = root();
+        let digest = [0x73; 32];
+        let limits = RunLimits::new(
+            1,
+            1,
+            1000,
+            500,
+            10_000,
+            128 * 1024 * 1024,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            1,
+            1,
+        )
+        .unwrap();
+        let mut journal =
+            RunJournal::open(&overrun_root, digest, CheckpointCounters::default(), limits).unwrap();
+        journal.begin_attempt().unwrap();
+        journal.attempt_started = Some(Instant::now().checked_sub(Duration::from_secs(2)).unwrap());
+
+        let recorded = journal.sync_runtime().unwrap();
+        assert!(recorded > Duration::from_secs(1).as_nanos() as u64);
+        assert_eq!(journal.progress().reserved_runtime_ns, 0);
+        drop(journal);
+
+        let inspected = RunJournal::inspect(&overrun_root, digest, limits).unwrap();
+        assert_eq!(inspected.active_runtime_ns, recorded);
+        assert_eq!(inspected.reserved_runtime_ns, 0);
+        assert!(!crate::AdvisoryLock::is_held(&overrun_root.join(".run.lock")).unwrap());
+
+        let mut recovered =
+            RunJournal::open_existing(&overrun_root, digest, CheckpointCounters::default(), limits)
+                .unwrap();
+        assert_eq!(recovered.progress().active_runtime_ns, recorded);
+        assert_eq!(recovered.progress().reserved_runtime_ns, 0);
+        let counters_before_rejection = recovered.progress();
+        assert_eq!(
+            recovered.begin_attempt(),
+            Err(TrainingError::RuntimeLimit {
+                limit: Duration::from_secs(1)
+            })
+        );
+        assert_eq!(recovered.progress(), counters_before_rejection);
+        drop(recovered);
+        assert_eq!(
+            RunJournal::inspect(&overrun_root, digest, limits).unwrap(),
+            inspected
+        );
+        fs::remove_dir_all(overrun_root).unwrap();
+
+        let invalid_root = root();
+        let invalid_digest = [0x74; 32];
+        let mut invalid = RunJournal::open(
+            &invalid_root,
+            invalid_digest,
+            CheckpointCounters::default(),
+            limits,
+        )
+        .unwrap();
+        invalid.begin_attempt().unwrap();
+        invalid.progress.active_runtime_ns = Duration::from_secs(1).as_nanos() as u64;
+        invalid.persist().unwrap();
+        drop(invalid);
+        assert!(matches!(
+            RunJournal::inspect(&invalid_root, invalid_digest, limits),
+            Err(TrainingError::Checkpoint("run_journal_counter_progression"))
+        ));
+        fs::remove_dir_all(invalid_root).unwrap();
     }
 
     #[test]
