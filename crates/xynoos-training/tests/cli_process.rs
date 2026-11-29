@@ -298,6 +298,18 @@ fn run_lock_held(root: &Path) -> bool {
     AdvisoryLock::is_held(&root.join(".run.lock")).unwrap()
 }
 
+#[test]
+fn run_subcommand_help_exits_successfully() {
+    let output = Command::new(EXE).args(["run", "--help"]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("xynoos-train"));
+}
+
 fn process_session(pid: u32) -> u32 {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let (_, fields) = stat.rsplit_once(") ").unwrap();
@@ -440,6 +452,7 @@ fn generate_cli_loads_explicit_zero_update_checkpoint_and_is_reproducible() {
         &[],
     ));
     assert_eq!(inspected["integrity_payload_sha256"], checkpoint_sha);
+    assert_eq!(inspected["sha256"], checkpoint_sha);
     let config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     let tokenizer_sha = config_value["tokenizer_sha256"].as_str().unwrap();
     let extras = [

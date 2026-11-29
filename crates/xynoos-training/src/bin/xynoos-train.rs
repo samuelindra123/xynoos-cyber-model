@@ -208,7 +208,7 @@ struct LaunchLock {
 
 fn main() {
     let values: Vec<String> = env::args().skip(1).collect();
-    if values.len() == 1 && matches!(values[0].as_str(), "--help" | "-h") {
+    if is_help_request(&values) {
         print_help();
         return;
     }
@@ -353,6 +353,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                         json!({
                             "experiment_id": prepared.experiment_id,
                             "integrity_payload_sha256": hex(&data.digest),
+                            "sha256": hex(&data.digest),
                             "configuration_sha256": hex(&data.configuration_digest),
                             "cursor": data.cursor,
                             "optimizer_step": data.optimizer_step,
@@ -392,6 +393,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             .owned_memory_bytes()
                             .min(prepared.config.autograd_limits().max_bytes()),
                     );
+                    validate_inference_memory_cap(memory_limit).map_err(report)?;
                     if generation.prompt.len() > TokenizerLimits::MAX.input_bytes {
                         return Err(report("prompt exceeds the tokenizer input-byte limit"));
                     }
@@ -414,6 +416,9 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             .as_secs()
                             .min(InferenceLimits::MAX_RUNTIME.as_secs()),
                     );
+                    let remaining_runtime =
+                        remaining_runtime(command_started, Duration::from_secs(runtime_limit))
+                            .map_err(report)?;
                     let context_limit = generation
                         .context_limit
                         .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
@@ -428,7 +433,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                         generation.max_tokens,
                         work_limit,
                         model_memory_limit,
-                        Duration::from_secs(runtime_limit),
+                        remaining_runtime,
                     )
                     .map_err(report)?;
                     let model = NativeInferenceModel::load_checkpoint(
@@ -567,6 +572,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             "model_owned_memory_peak_bytes": result.owned_memory_peak_bytes,
                             "output_memory_reservation_bytes": output_memory_reservation,
                             "inference_memory_bound_bytes": cli_owned_memory_bound,
+                            "preparation_memory_policy": "immutable_training_memory_plan",
                             "process_vm_hwm_before_output_bytes": process_vm_hwm_before_output_bytes,
                             "cli_elapsed_before_output_ms": cli_elapsed_before_output_ms,
                         },
@@ -576,6 +582,10 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     if command_started.elapsed() > Duration::from_secs(runtime_limit) {
                         return Err(report("CLI inference exceeded its runtime limit"));
                     }
+                    // Do not keep experiment admission locks while a consumer
+                    // applies backpressure to stdout.
+                    drop(_generation_lineage_lock);
+                    drop(_launch_lock);
                     let stdout = std::io::stdout();
                     let mut stdout = stdout.lock();
                     writeln!(stdout, "{output}")
@@ -790,6 +800,46 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         detached,
         generate,
     })
+}
+
+fn is_help_request(args: &[String]) -> bool {
+    let help = |value: &str| matches!(value, "--help" | "-h");
+    match args {
+        [only] if help(only) => true,
+        [command, option]
+            if help(option)
+                && matches!(
+                    command.as_str(),
+                    "validate"
+                        | "run"
+                        | "resume"
+                        | "status"
+                        | "stop"
+                        | "inspect-checkpoint"
+                        | "generate"
+                ) =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
+fn remaining_runtime(started: std::time::Instant, limit: Duration) -> CliResult<Duration> {
+    limit
+        .checked_sub(started.elapsed())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| "CLI inference runtime limit expired during source admission".into())
+}
+
+fn validate_inference_memory_cap(memory_limit: usize) -> CliResult<()> {
+    if memory_limit > ResourceLimits::MAX_BYTES {
+        return Err(format!(
+            "inference memory limit exceeds the {}-byte project ceiling",
+            ResourceLimits::MAX_BYTES
+        ));
+    }
+    Ok(())
 }
 
 fn parse_cli_value<T: std::str::FromStr>(value: &str, label: &str) -> CliResult<T> {
@@ -1411,12 +1461,25 @@ fn acquire_launch_lock(root: &Path) -> CliResult<LaunchLock> {
 }
 
 fn acquire_generation_lineage_lock(root: &Path) -> CliResult<LaunchLock> {
-    match AdvisoryLock::acquire(&root.join(".run.lock")) {
+    if live_run_lock(root)? {
+        return Err("cannot load a checkpoint while its training lineage is active".into());
+    }
+    match AdvisoryLock::acquire(&root.join(".inference.lock")) {
         Ok(lock) => Ok(LaunchLock { _lock: lock }),
         Err(LockError::Contended) => {
-            Err("cannot load a checkpoint while its training lineage is active".into())
+            Err("another inference request owns this experiment lineage".into())
         }
-        Err(LockError::RecoveryFailure(kind)) => Err(format!("run lock recovery failed: {kind:?}")),
+        Err(LockError::RecoveryFailure(kind)) => {
+            Err(format!("inference lock recovery failed: {kind:?}"))
+        }
+    }
+}
+
+fn reject_training_during_inference(root: &Path) -> CliResult<()> {
+    if live_inference_lock(root)? {
+        Err("cannot start training while native inference owns this experiment lineage".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -1428,6 +1491,7 @@ fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> C
         return Ok(());
     }
     if matches!(command, CommandKind::Run | CommandKind::Resume) {
+        reject_training_during_inference(root)?;
         recover_sidecar_staging(root)?;
     }
     if command == CommandKind::Run {
@@ -1441,7 +1505,7 @@ fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> C
             let entry = entry.map_err(|error| format!("artifact root entry: {error}"))?;
             if matches!(
                 entry.file_name().to_str(),
-                Some(".launch.lock" | ".run.lock")
+                Some(".launch.lock" | ".run.lock" | ".inference.lock")
             ) && entry
                 .file_type()
                 .map_err(|error| format!("artifact entry type: {error}"))?
@@ -1489,7 +1553,14 @@ fn initial_sidecar_recovery(root: &Path, prepared: &Prepared) -> CliResult<bool>
         let entry = entry.map_err(|error| format!("artifact root entry: {error}"))?;
         if !matches!(
             entry.file_name().to_str(),
-            Some(SIDECAR | ".launch.lock" | ".run.lock" | "process.stderr" | "failure-report.json")
+            Some(
+                SIDECAR
+                    | ".launch.lock"
+                    | ".run.lock"
+                    | ".inference.lock"
+                    | "process.stderr"
+                    | "failure-report.json"
+            )
         ) {
             return Ok(false);
         }
@@ -1842,10 +1913,20 @@ fn read_sidecar(root: &Path) -> CliResult<Value> {
 }
 
 fn live_run_lock(root: &Path) -> CliResult<bool> {
-    match AdvisoryLock::is_held(&root.join(".run.lock")) {
+    live_kernel_lock(root, ".run.lock", "run")
+}
+
+fn live_inference_lock(root: &Path) -> CliResult<bool> {
+    live_kernel_lock(root, ".inference.lock", "inference")
+}
+
+fn live_kernel_lock(root: &Path, filename: &str, kind: &str) -> CliResult<bool> {
+    match AdvisoryLock::is_held(&root.join(filename)) {
         Ok(held) => Ok(held),
         Err(LockError::Contended) => Ok(true),
-        Err(LockError::RecoveryFailure(kind)) => Err(format!("run lock recovery failed: {kind:?}")),
+        Err(LockError::RecoveryFailure(error_kind)) => {
+            Err(format!("{kind} lock recovery failed: {error_kind:?}"))
+        }
     }
 }
 
@@ -2249,18 +2330,41 @@ mod tests {
     }
 
     #[test]
-    fn generation_lineage_lock_excludes_trainer_admission_until_drop() {
+    fn inference_lock_is_distinct_from_training_status_and_excludes_admission() {
         let scratch = Scratch::new("generate-lineage-lock");
         let root = scratch.0.join("artifacts");
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         let lock = acquire_generation_lineage_lock(&root).unwrap();
-        assert!(live_run_lock(&root).unwrap());
-        assert!(matches!(
-            AdvisoryLock::acquire(&root.join(".run.lock")),
-            Err(LockError::Contended)
-        ));
-        drop(lock);
+        assert!(live_inference_lock(&root).unwrap());
         assert!(!live_run_lock(&root).unwrap());
+        assert!(reject_training_during_inference(&root).is_err());
+        drop(lock);
+        assert!(!live_inference_lock(&root).unwrap());
+        assert!(reject_training_during_inference(&root).is_ok());
+        assert!(!live_run_lock(&root).unwrap());
+
+        let training = AdvisoryLock::acquire(&root.join(".run.lock")).unwrap();
+        assert!(acquire_generation_lineage_lock(&root).is_err());
+        drop(training);
+    }
+
+    #[test]
+    fn inference_limits_reject_oversized_cli_caps_and_expired_preparation_time() {
+        assert!(validate_inference_memory_cap(ResourceLimits::MAX_BYTES).is_ok());
+        assert!(validate_inference_memory_cap(ResourceLimits::MAX_BYTES + 1).is_err());
+        assert!(remaining_runtime(std::time::Instant::now(), Duration::ZERO).is_err());
+        assert!(remaining_runtime(std::time::Instant::now(), Duration::from_secs(1)).is_ok());
+    }
+
+    #[test]
+    fn subcommand_help_is_successful_without_consuming_prompt_text() {
+        assert!(is_help_request(&["run".into(), "--help".into()]));
+        assert!(is_help_request(&["generate".into(), "-h".into()]));
+        assert!(!is_help_request(&[
+            "generate".into(),
+            "--prompt".into(),
+            "--help".into()
+        ]));
     }
 }
