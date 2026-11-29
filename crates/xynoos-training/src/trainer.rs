@@ -28,6 +28,30 @@ use crate::{
 // This is a conservative, deterministic I/O allowance under the 16 MiB codec cap.
 const CHECKPOINT_IO_WORK: u64 = (16 * 1024 * 1024) as u64;
 
+#[cfg(test)]
+fn h2_interrupt_process_at(boundary: &str) {
+    if std::env::var("XYNOOS_H2_INTERRUPT_AT").as_deref() == Ok(boundary) {
+        // `process::exit` deliberately skips Rust stack destructors so the
+        // subprocess control exercises OS lock release after abrupt exit.
+        std::process::exit(86);
+    }
+}
+
+#[cfg(test)]
+fn h2_wait_after_resume_lock() {
+    use std::{io::Read, os::unix::net::UnixStream};
+
+    let Ok(path) = std::env::var("XYNOOS_H2_LOCK_GATE_SOCKET") else {
+        return;
+    };
+    let mut stream = UnixStream::connect(path).expect("connect resume-lock synchronization socket");
+    let mut release = [0_u8; 1];
+    stream
+        .read_exact(&mut release)
+        .expect("receive explicit resume-lock release");
+    assert_eq!(release, [1]);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {
     Requested,
@@ -319,6 +343,12 @@ impl<S: BatchSource> Trainer<S> {
             }
         }
         journal.begin_attempt()?;
+        #[cfg(test)]
+        if resume.is_some() {
+            h2_wait_after_resume_lock();
+        }
+        #[cfg(test)]
+        h2_interrupt_process_at("after-journal-initialization");
         let attempt_base_runtime_ns = journal.progress().active_runtime_ns;
         let attempt_started = Instant::now();
         let run_budget = TrainingRunBudget::new(config.memory())?;
@@ -486,7 +516,11 @@ impl<S: BatchSource> Trainer<S> {
         // interruption during serialization never refunds that work.
         if resume.is_none() {
             trainer.charge_auxiliary_work(CHECKPOINT_IO_WORK)?;
+            #[cfg(test)]
+            h2_interrupt_process_at("after-step-zero-precharge");
             trainer.write_checkpoint_inner()?;
+            #[cfg(test)]
+            h2_interrupt_process_at("after-step-zero-publication");
         }
         Ok(trainer)
     }
@@ -1348,8 +1382,12 @@ mod tests {
     use super::*;
     use crate::{LinearWarmupDecay, RunLimits, TrainingMemoryPlan, VecBatchSource};
     use sha2::{Digest, Sha256};
-    use std::io;
     use std::os::unix::fs::PermissionsExt;
+    use std::{
+        io,
+        os::unix::net::UnixListener,
+        process::{Child, Command, ExitStatus, Stdio},
+    };
     use xynoos_autograd::{AdamWConfig, ResourceLimits};
     use xynoos_data::{
         Batch, BatchConfig, Dataset, DatasetLimits, ManifestValidator, Split, StreamConfig, Tail,
@@ -1369,6 +1407,21 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
+    }
+
+    fn wait_child_bounded(child: &mut Child, label: &str) -> ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("bounded subprocess timed out: {label}");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn digest(value: &str) -> [u8; 32] {
@@ -1837,6 +1890,672 @@ mod tests {
         let mut joined = first;
         joined.extend(second);
         (parameters, joined, step, q1, q2)
+    }
+
+    fn model_parameter_bits(model: &Transformer) -> Vec<Vec<u32>> {
+        model
+            .inventory()
+            .map(|(_, id)| {
+                model
+                    .parameters()
+                    .value(id)
+                    .unwrap()
+                    .data()
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn step_zero_process_interruption_and_resume_lock_controls() {
+        const TEST_NAME: &str =
+            "trainer::tests::step_zero_process_interruption_and_resume_lock_controls";
+
+        if let Ok(mode) = std::env::var("XYNOOS_H2_CHILD_MODE") {
+            let root = PathBuf::from(std::env::var("XYNOOS_H2_CHILD_ROOT").unwrap());
+            let fixture = fixture();
+            let tokenizer = tokenizer();
+            let identity = identity(&tokenizer, &fixture);
+            let config = config(&fixture, 1, 2);
+            let order = identity.data_order_identity();
+            let source = || VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
+            match mode.as_str() {
+                "after-journal" | "after-precharge" | "after-step-zero" => {
+                    let result = Trainer::new(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        source(),
+                        StopToken::new(),
+                    );
+                    match result {
+                        Ok(_) => panic!("expected process boundary hook to terminate child"),
+                        Err(error) => panic!("process boundary hook was not reached: {error:?}"),
+                    }
+                }
+                "resume-holder" => {
+                    let trainer = Trainer::resume(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        source(),
+                        StopToken::new(),
+                    )
+                    .unwrap();
+                    assert_eq!(trainer.counters().completed_updates, 0);
+                    drop(trainer);
+                }
+                "resume-and-run" => {
+                    let mut trainer = Trainer::resume(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        source(),
+                        StopToken::new(),
+                    )
+                    .unwrap();
+                    let report = trainer.run(None).unwrap();
+                    assert_eq!(report.stop_reason, StopReason::ScheduleComplete);
+                    assert_eq!(report.counters.completed_updates, 2);
+                }
+                "checkpoint-failure" => {
+                    let failure = std::env::var("XYNOOS_H2_CHECKPOINT_FAILURE").unwrap();
+                    let expected = match failure.as_str() {
+                        "Serialize" => TrainingError::AllocationFailed,
+                        "Write" | "Flush" | "FileSync" | "Rename" => {
+                            TrainingError::Io(io::ErrorKind::Other)
+                        }
+                        "DirectorySync" => TrainingError::PublicationDurabilityUncertain,
+                        other => panic!("unsupported H2 checkpoint failure {other}"),
+                    };
+                    match Trainer::new(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        source(),
+                        StopToken::new(),
+                    ) {
+                        Err(error) => assert_eq!(error, expected),
+                        Ok(_) => panic!("initial checkpoint fault was not propagated"),
+                    }
+                }
+                "resume-contender" => {
+                    assert!(matches!(
+                        Trainer::resume(
+                            &root,
+                            identity,
+                            config,
+                            &tokenizer,
+                            source(),
+                            StopToken::new(),
+                        ),
+                        Err(TrainingError::RunLockContended)
+                    ));
+                }
+                other => panic!("unsupported H2 child mode {other}"),
+            }
+            return;
+        }
+
+        let fixture = fixture();
+        let tokenizer = tokenizer();
+        let identity = identity(&tokenizer, &fixture);
+        let config = config(&fixture, 1, 2);
+        let order = identity.data_order_identity();
+        let exe = std::env::current_exe().unwrap();
+
+        let before_publication = root("h2-interrupt-before-step-zero");
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "after-journal")
+            .env("XYNOOS_H2_CHILD_ROOT", &before_publication)
+            .env("XYNOOS_H2_INTERRUPT_AT", "after-journal-initialization")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait_child_bounded(&mut child, "interrupt after journal initialization");
+        assert_eq!(status.code(), Some(86));
+        assert!(before_publication.join("run.journal").is_file());
+        assert!(before_publication.join(".run.lock").is_file());
+        assert!(!before_publication.join("checkpoint.xyckpt").exists());
+        assert!(!crate::AdvisoryLock::is_held(&before_publication.join(".run.lock")).unwrap());
+        let initial_journal = RunJournal::inspect(
+            &before_publication,
+            config.digest(&identity),
+            config.limits(),
+        )
+        .unwrap();
+        assert_eq!(initial_journal.cumulative_work, 0);
+        assert_eq!(initial_journal.checkpoint_sequence, 0);
+        assert!(initial_journal.reserved_runtime_ns > 0);
+        assert!(matches!(
+            Trainer::resume(
+                &before_publication,
+                identity.clone(),
+                config,
+                &tokenizer,
+                VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                StopToken::new(),
+            ),
+            Err(TrainingError::Checkpoint("resume_checkpoint_missing"))
+        ));
+        assert!(matches!(
+            Trainer::new(
+                &before_publication,
+                identity.clone(),
+                config,
+                &tokenizer,
+                VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                StopToken::new(),
+            ),
+            Err(TrainingError::Checkpoint("lineage_exists_use_resume"))
+        ));
+        let abandoned_journal = RunJournal::inspect(
+            &before_publication,
+            config.digest(&identity),
+            config.limits(),
+        )
+        .unwrap();
+        assert_eq!(
+            abandoned_journal.cumulative_work,
+            initial_journal.cumulative_work
+        );
+        assert_eq!(abandoned_journal.reserved_runtime_ns, 0);
+        assert!(abandoned_journal.active_runtime_ns >= initial_journal.reserved_runtime_ns);
+        assert!(before_publication.join(".run.lock").is_file());
+        fs::remove_dir_all(before_publication).unwrap();
+
+        let after_precharge = root("h2-interrupt-after-work-precharge");
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "after-precharge")
+            .env("XYNOOS_H2_CHILD_ROOT", &after_precharge)
+            .env("XYNOOS_H2_INTERRUPT_AT", "after-step-zero-precharge")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait_child_bounded(&mut child, "interrupt after step-zero work precharge");
+        assert_eq!(status.code(), Some(86));
+        assert!(!after_precharge.join("checkpoint.xyckpt").exists());
+        assert!(after_precharge.join(".run.lock").is_file());
+        assert!(!crate::AdvisoryLock::is_held(&after_precharge.join(".run.lock")).unwrap());
+        let precharged_journal =
+            RunJournal::inspect(&after_precharge, config.digest(&identity), config.limits())
+                .unwrap();
+        assert_eq!(precharged_journal.cumulative_work, CHECKPOINT_IO_WORK);
+        assert_eq!(precharged_journal.checkpoint_sequence, 0);
+        assert!(precharged_journal.reserved_runtime_ns > 0);
+        assert!(matches!(
+            Trainer::resume(
+                &after_precharge,
+                identity.clone(),
+                config,
+                &tokenizer,
+                VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                StopToken::new(),
+            ),
+            Err(TrainingError::Checkpoint("resume_checkpoint_missing"))
+        ));
+        assert!(matches!(
+            Trainer::new(
+                &after_precharge,
+                identity.clone(),
+                config,
+                &tokenizer,
+                VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                StopToken::new(),
+            ),
+            Err(TrainingError::Checkpoint("lineage_exists_use_resume"))
+        ));
+        let after_failed_reuse =
+            RunJournal::inspect(&after_precharge, config.digest(&identity), config.limits())
+                .unwrap();
+        assert_eq!(after_failed_reuse.cumulative_work, CHECKPOINT_IO_WORK);
+        assert_eq!(after_failed_reuse.reserved_runtime_ns, 0);
+        assert!(after_failed_reuse.active_runtime_ns >= precharged_journal.reserved_runtime_ns);
+        assert!(after_precharge.join(".run.lock").is_file());
+        fs::remove_dir_all(after_precharge).unwrap();
+
+        for (failure, published) in [
+            ("Serialize", false),
+            ("Write", false),
+            ("Flush", false),
+            ("FileSync", false),
+            ("Rename", false),
+            ("DirectorySync", true),
+        ] {
+            let failure_root = root("h2-initial-publication-failure");
+            let mut child = Command::new(&exe)
+                .arg("--exact")
+                .arg(TEST_NAME)
+                .env("XYNOOS_H2_CHILD_MODE", "checkpoint-failure")
+                .env("XYNOOS_H2_CHILD_ROOT", &failure_root)
+                .env("XYNOOS_H2_CHECKPOINT_FAILURE", failure)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            assert!(
+                wait_child_bounded(&mut child, "initial checkpoint failure propagation").success(),
+                "typed constructor error was not preserved for {failure}"
+            );
+            assert!(failure_root.join(".run.lock").is_file());
+            assert!(!crate::AdvisoryLock::is_held(&failure_root.join(".run.lock")).unwrap());
+            let journal =
+                RunJournal::inspect(&failure_root, config.digest(&identity), config.limits())
+                    .unwrap();
+            assert_eq!(journal.cumulative_work, CHECKPOINT_IO_WORK, "{failure}");
+            assert_eq!(journal.checkpoint_sequence, 1, "{failure}");
+            assert_eq!(journal.attempted_updates, 0, "{failure}");
+            assert!(journal.reserved_runtime_ns > 0, "{failure}");
+            let checkpoint_path = failure_root.join("checkpoint.xyckpt");
+            assert_eq!(checkpoint_path.is_file(), published, "{failure}");
+            assert!(
+                fs::read_dir(&failure_root)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .all(|name| !name.to_string_lossy().starts_with(".xyckpt-")),
+                "staging checkpoint remained after {failure}"
+            );
+
+            if published {
+                let step_zero =
+                    CheckpointCodec::load(&failure_root, &identity, config, &tokenizer).unwrap();
+                assert_eq!(step_zero.counters.completed_updates, 0);
+                assert_eq!(step_zero.counters.checkpoint_sequence, 1);
+                let resumed = Trainer::resume(
+                    &failure_root,
+                    identity.clone(),
+                    config,
+                    &tokenizer,
+                    VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                    StopToken::new(),
+                )
+                .unwrap();
+                assert_eq!(resumed.counters().completed_updates, 0);
+                assert!(resumed.counters().cumulative_work >= journal.cumulative_work);
+                drop(resumed);
+            } else {
+                assert!(matches!(
+                    Trainer::resume(
+                        &failure_root,
+                        identity.clone(),
+                        config,
+                        &tokenizer,
+                        VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                        StopToken::new(),
+                    ),
+                    Err(TrainingError::Checkpoint("resume_checkpoint_missing"))
+                ));
+                assert!(matches!(
+                    Trainer::new(
+                        &failure_root,
+                        identity.clone(),
+                        config,
+                        &tokenizer,
+                        VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                        StopToken::new(),
+                    ),
+                    Err(TrainingError::Checkpoint("lineage_exists_use_resume"))
+                ));
+            }
+            let after_recovery =
+                RunJournal::inspect(&failure_root, config.digest(&identity), config.limits())
+                    .unwrap();
+            assert!(after_recovery.cumulative_work >= journal.cumulative_work);
+            assert_eq!(
+                after_recovery.checkpoint_sequence,
+                journal.checkpoint_sequence
+            );
+            assert!(
+                after_recovery.active_runtime_ns + after_recovery.reserved_runtime_ns
+                    >= journal.active_runtime_ns + journal.reserved_runtime_ns
+            );
+            fs::remove_dir_all(failure_root).unwrap();
+        }
+
+        let after_publication = root("h2-interrupt-after-step-zero");
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "after-step-zero")
+            .env("XYNOOS_H2_CHILD_ROOT", &after_publication)
+            .env("XYNOOS_H2_INTERRUPT_AT", "after-step-zero-publication")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait_child_bounded(&mut child, "interrupt after step-zero publication");
+        assert_eq!(status.code(), Some(86));
+        assert!(!crate::AdvisoryLock::is_held(&after_publication.join(".run.lock")).unwrap());
+
+        let checkpoint_path = after_publication.join("checkpoint.xyckpt");
+        let checkpoint_bytes = fs::read(&checkpoint_path).unwrap();
+        assert!(checkpoint_bytes.len() <= 16 * 1024 * 1024);
+        let data =
+            CheckpointCodec::load(&after_publication, &identity, config, &tokenizer).unwrap();
+        let reference_model = Transformer::new(
+            Config::RESEARCH_CANDIDATE,
+            &tokenizer,
+            config.seed(),
+            config.autograd_limits(),
+        )
+        .unwrap();
+        let reference_optimizer =
+            AdamW::new(reference_model.parameters(), config.optimizer()).unwrap();
+        let checkpoint_body_sha: [u8; 32] =
+            Sha256::digest(&checkpoint_bytes[..checkpoint_bytes.len() - 58]).into();
+        assert_eq!(data.identity, identity);
+        assert_eq!(data.identity.source_revision(), identity.source_revision());
+        assert_eq!(data.identity.dataset_id(), identity.dataset_id());
+        assert_eq!(
+            data.identity.dataset_manifest_sha256(),
+            identity.dataset_manifest_sha256()
+        );
+        assert_eq!(
+            data.identity.train_split_sha256(),
+            identity.train_split_sha256()
+        );
+        assert_eq!(
+            data.identity.validation_split_sha256(),
+            identity.validation_split_sha256()
+        );
+        assert_eq!(
+            data.identity.test_split_sha256(),
+            identity.test_split_sha256()
+        );
+        assert_eq!(
+            data.identity.tokenizer_sha256(),
+            identity.tokenizer_sha256()
+        );
+        assert_eq!(data.identity.vocabulary_size(), identity.vocabulary_size());
+        assert_eq!(data.config, config);
+        assert_eq!(data.configuration_digest, config.digest(&identity));
+        assert_eq!(data.digest, checkpoint_body_sha);
+        assert_eq!(
+            &checkpoint_bytes[checkpoint_bytes.len() - 32..],
+            data.digest
+        );
+        assert_eq!(
+            data.parameters
+                .iter()
+                .map(|values| values
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            model_parameter_bits(&reference_model)
+        );
+        for parameter in 0..74 {
+            assert!(
+                data.first_moments[parameter]
+                    .iter()
+                    .all(|value| value.to_bits() == 0)
+            );
+            assert!(
+                data.second_moments[parameter]
+                    .iter()
+                    .all(|value| value.to_bits() == 0)
+            );
+            assert_eq!(
+                data.first_moments[parameter].len(),
+                reference_optimizer.first_moment(parameter).unwrap().len()
+            );
+            assert_eq!(
+                data.second_moments[parameter].len(),
+                reference_optimizer.second_moment(parameter).unwrap().len()
+            );
+        }
+        assert_eq!(data.optimizer_step, 0);
+        assert_eq!(
+            data.beta1_power.to_bits(),
+            reference_optimizer.beta1_power().to_bits()
+        );
+        assert_eq!(
+            data.beta2_power.to_bits(),
+            reference_optimizer.beta2_power().to_bits()
+        );
+        assert_eq!(
+            config.schedule().next_rate(0).unwrap().to_bits(),
+            config
+                .schedule()
+                .next_rate(data.optimizer_step)
+                .unwrap()
+                .to_bits()
+        );
+        assert_eq!(data.cursor, 0);
+        assert_eq!(data.next_batch_identity, next_batch_identity(&order, 0));
+        assert_eq!(data.order_state, config.seed());
+        assert_eq!(data.order_draw_count, 0);
+        assert_eq!(data.counters.committed_cursor, 0);
+        assert_eq!(data.counters.committed_consumed_tokens, 0);
+        assert_eq!(data.counters.committed_supervised_tokens, 0);
+        assert_eq!(data.counters.validation_supervised_tokens, 0);
+        assert_eq!(data.counters.attempted_consumed_tokens, 0);
+        assert_eq!(data.counters.attempted_supervised_tokens, 0);
+        assert_eq!(data.counters.discarded_consumed_tokens, 0);
+        assert_eq!(data.counters.completed_updates, 0);
+        assert_eq!(data.counters.attempted_updates, 0);
+        assert_eq!(data.counters.last_metric_sequence, 0);
+        assert_eq!(data.counters.checkpoint_sequence, 1);
+        assert_eq!(data.counters.cumulative_work, CHECKPOINT_IO_WORK);
+
+        let before_resume = RunJournal::inspect(
+            &after_publication,
+            config.digest(&identity),
+            config.limits(),
+        )
+        .unwrap();
+        assert_eq!(before_resume.checkpoint_sequence, 1);
+        assert_eq!(before_resume.cumulative_work, data.counters.cumulative_work);
+        assert!(before_resume.reserved_runtime_ns > 0);
+
+        let socket_path = std::env::temp_dir().join(format!(
+            "xyh2-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut holder = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "resume-holder")
+            .env("XYNOOS_H2_CHILD_ROOT", &after_publication)
+            .env("XYNOOS_H2_LOCK_GATE_SOCKET", &socket_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut holder_socket = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        let _ = holder.kill();
+                        panic!("resume holder did not reach synchronization gate");
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("resume lock gate accept failed: {error}"),
+            }
+        };
+        let mut contender = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "resume-contender")
+            .env("XYNOOS_H2_CHILD_ROOT", &after_publication)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let contender_status = wait_child_bounded(&mut contender, "concurrent resume contender");
+        assert!(
+            contender_status.success(),
+            "concurrent resume did not fail closed"
+        );
+        holder_socket.write_all(&[1]).unwrap();
+        holder_socket.flush().unwrap();
+        let holder_status = wait_child_bounded(&mut holder, "step-zero resume holder");
+        assert!(holder_status.success(), "resume lock holder failed");
+        fs::remove_file(socket_path).unwrap();
+
+        let after_resume = RunJournal::inspect(
+            &after_publication,
+            config.digest(&identity),
+            config.limits(),
+        )
+        .unwrap();
+        assert_eq!(
+            after_resume.checkpoint_sequence,
+            before_resume.checkpoint_sequence
+        );
+        assert!(after_resume.cumulative_work >= before_resume.cumulative_work);
+        assert!(
+            after_resume.active_runtime_ns + after_resume.reserved_runtime_ns
+                >= before_resume.active_runtime_ns + before_resume.reserved_runtime_ns
+        );
+        assert!(after_publication.join(".run.lock").is_file());
+        fs::remove_dir_all(after_publication).unwrap();
+
+        let interrupted_trajectory = root("h2-process-resumed-trajectory");
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "after-step-zero")
+            .env("XYNOOS_H2_CHILD_ROOT", &interrupted_trajectory)
+            .env("XYNOOS_H2_INTERRUPT_AT", "after-step-zero-publication")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait_child_bounded(&mut child, "create interrupted trajectory checkpoint");
+        assert_eq!(status.code(), Some(86));
+        let mut child = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_H2_CHILD_MODE", "resume-and-run")
+            .env("XYNOOS_H2_CHILD_ROOT", &interrupted_trajectory)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(
+            wait_child_bounded(&mut child, "resume and complete interrupted trajectory").success(),
+            "process-resumed trajectory failed"
+        );
+        let resumed =
+            CheckpointCodec::load(&interrupted_trajectory, &identity, config, &tokenizer).unwrap();
+        let resumed_report: Value = serde_json::from_slice(
+            &fs::read(interrupted_trajectory.join("final-report.json")).unwrap(),
+        )
+        .unwrap();
+
+        let uninterrupted_trajectory = root("h2-uninterrupted-trajectory");
+        let mut control = Trainer::new(
+            &uninterrupted_trajectory,
+            identity.clone(),
+            config,
+            &tokenizer,
+            VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+            StopToken::new(),
+        )
+        .unwrap();
+        let control_report = control.run(None).unwrap();
+        assert_eq!(control_report.stop_reason, StopReason::ScheduleComplete);
+        let control_state = state_bits(&control);
+        let control_data =
+            CheckpointCodec::load(&uninterrupted_trajectory, &identity, config, &tokenizer)
+                .unwrap();
+
+        let resumed_parameters: Vec<Vec<u32>> = resumed
+            .parameters
+            .iter()
+            .map(|values| values.iter().map(|value| value.to_bits()).collect())
+            .collect();
+        assert_eq!(resumed_parameters, control_state.0);
+        let resumed_moments: Vec<Vec<u32>> = resumed
+            .first_moments
+            .iter()
+            .chain(&resumed.second_moments)
+            .map(|values| values.iter().map(|value| value.to_bits()).collect())
+            .collect();
+        assert_eq!(resumed_moments, control_state.1);
+        assert_eq!(resumed.optimizer_step, control_state.2);
+        assert_eq!(resumed.beta1_power.to_bits(), control_state.3);
+        assert_eq!(resumed.beta2_power.to_bits(), control_state.4);
+        assert_eq!(resumed.cursor, control_data.cursor);
+        assert_eq!(
+            resumed.next_batch_identity,
+            control_data.next_batch_identity
+        );
+        assert_eq!(
+            resumed.counters.committed_cursor,
+            control_data.counters.committed_cursor
+        );
+        assert_eq!(
+            resumed.counters.committed_consumed_tokens,
+            control_data.counters.committed_consumed_tokens
+        );
+        assert_eq!(
+            resumed.counters.committed_supervised_tokens,
+            control_data.counters.committed_supervised_tokens
+        );
+        assert_eq!(
+            resumed.counters.completed_updates,
+            control_data.counters.completed_updates
+        );
+        assert_eq!(
+            resumed.counters.attempted_updates,
+            control_data.counters.attempted_updates
+        );
+        assert_eq!(
+            resumed_report["last_loss"].as_f64().unwrap().to_bits(),
+            control_report.last_loss.unwrap().to_bits()
+        );
+        assert_eq!(
+            resumed_report["last_parameter_update_norm"]
+                .as_f64()
+                .unwrap()
+                .to_bits(),
+            control_report.last_update_norm.unwrap().to_bits()
+        );
+        assert_eq!(
+            resumed_report["stop_reason"],
+            control_report.stop_reason.as_str()
+        );
+        assert!(
+            resumed.counters.cumulative_work > control_data.counters.cumulative_work,
+            "resume I/O must remain charged separately from trajectory identity"
+        );
+        assert!(
+            resumed.counters.cumulative_runtime_ns > control_data.counters.cumulative_runtime_ns,
+            "recovered runtime reservation must remain charged separately from trajectory identity"
+        );
+        fs::remove_dir_all(interrupted_trajectory).unwrap();
+        fs::remove_dir_all(uninterrupted_trajectory).unwrap();
     }
 
     #[test]
@@ -3084,6 +3803,11 @@ mod tests {
         let initial_checkpoint_bytes = fs::metadata(full_root.join("checkpoint.xyckpt"))
             .unwrap()
             .len();
+        let step_zero_owned_peak = full.run_budget.peak_charged_bytes();
+        let step_zero_owned_current = full.run_budget.charged_bytes();
+        let step_zero_autograd_peak = full.model().parameters().peak_accounted_bytes();
+        let step_zero_process_hwm = process_vm_hwm_bytes();
+        let checkpoint_publication_ms = full.timings.checkpoint_write.summary().mean_ms;
         let restore_start = Instant::now();
         let initial = CheckpointCodec::load(&full_root, &identity, config, &tokenizer).unwrap();
         let step_zero_restore = restore_start.elapsed();
@@ -3100,7 +3824,7 @@ mod tests {
             .collect();
         assert_eq!(initial_parameters, state_bits(&full).0);
         println!(
-            "TASK006 StepZero checkpoint_bytes={initial_checkpoint_bytes} initialization_and_publication_ms={} restore_ms={} cumulative_work={} updates={}",
+            "TASK006 StepZero checkpoint_bytes={initial_checkpoint_bytes} initialization_and_publication_ms={} publication_ms={checkpoint_publication_ms} restore_ms={} cumulative_work={} updates={} owned_peak_bytes={step_zero_owned_peak} owned_current_bytes={step_zero_owned_current} autograd_peak_bytes={step_zero_autograd_peak} process_vm_hwm_bytes={step_zero_process_hwm:?}",
             initialization_and_publication.as_secs_f64() * 1000.0,
             step_zero_restore.as_secs_f64() * 1000.0,
             initial.counters.cumulative_work,

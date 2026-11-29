@@ -176,6 +176,17 @@ pub struct CheckpointPublication {
 
 pub struct CheckpointCodec;
 
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckpointFailurePoint {
+    Serialize,
+    Write,
+    Flush,
+    FileSync,
+    Rename,
+    DirectorySync,
+}
+
 impl CheckpointCodec {
     /// Stream a canonical checkpoint to a create-new sibling, sync it, then
     /// atomically replace `checkpoint.xyckpt`. A post-rename directory-sync
@@ -184,7 +195,24 @@ impl CheckpointCodec {
         root: &Path,
         snapshot: &CheckpointSnapshot<'_>,
     ) -> Result<CheckpointPublication> {
-        Self::write_atomic_impl(root, snapshot, false, false)
+        #[cfg(test)]
+        {
+            let failure = match std::env::var("XYNOOS_H2_CHECKPOINT_FAILURE").as_deref() {
+                Ok("Serialize") => Some(CheckpointFailurePoint::Serialize),
+                Ok("Write") => Some(CheckpointFailurePoint::Write),
+                Ok("Flush") => Some(CheckpointFailurePoint::Flush),
+                Ok("FileSync") => Some(CheckpointFailurePoint::FileSync),
+                Ok("Rename") => Some(CheckpointFailurePoint::Rename),
+                Ok("DirectorySync") => Some(CheckpointFailurePoint::DirectorySync),
+                Ok(_) => panic!("unknown H2 checkpoint failure point"),
+                Err(_) => None,
+            };
+            Self::write_atomic_impl(root, snapshot, false, false, failure)
+        }
+        #[cfg(not(test))]
+        {
+            Self::write_atomic_impl(root, snapshot, false, false)
+        }
     }
 
     fn write_atomic_impl(
@@ -192,6 +220,7 @@ impl CheckpointCodec {
         snapshot: &CheckpointSnapshot<'_>,
         fail_before_rename: bool,
         fail_after_rename: bool,
+        #[cfg(test)] failure: Option<CheckpointFailurePoint>,
     ) -> Result<CheckpointPublication> {
         validate_root(root)?;
         let target = root.join("checkpoint.xyckpt");
@@ -212,6 +241,10 @@ impl CheckpointCodec {
             .mode(0o600)
             .open(&temp)?;
         let result = (|| {
+            #[cfg(test)]
+            let mut output =
+                StreamWriter::with_failure(BufWriter::with_capacity(IO_BUFFER, file), failure);
+            #[cfg(not(test))]
             let mut output = StreamWriter::new(BufWriter::with_capacity(IO_BUFFER, file));
             write_snapshot(&mut output, snapshot, lengths)?;
             let digest = output.digest();
@@ -225,8 +258,16 @@ impl CheckpointCodec {
             if fail_before_rename {
                 return Err(TrainingError::Io(std::io::ErrorKind::Other));
             }
+            #[cfg(test)]
+            if failure == Some(CheckpointFailurePoint::Rename) {
+                return Err(TrainingError::Io(std::io::ErrorKind::Other));
+            }
             fs::rename(&temp, &target)?;
             if fail_after_rename {
+                return Err(TrainingError::PublicationDurabilityUncertain);
+            }
+            #[cfg(test)]
+            if failure == Some(CheckpointFailurePoint::DirectorySync) {
                 return Err(TrainingError::PublicationDurabilityUncertain);
             }
             match File::open(root).and_then(|directory| directory.sync_all()) {
@@ -592,6 +633,10 @@ fn write_f64<W: Write>(out: &mut StreamWriter<W>, id: u16, value: f64) -> Result
 struct StreamWriter<W: Write> {
     writer: W,
     hasher: Sha256,
+    #[cfg(test)]
+    failure: Option<CheckpointFailurePoint>,
+    #[cfg(test)]
+    bytes_written: usize,
 }
 
 impl<W: Write> StreamWriter<W> {
@@ -599,9 +644,53 @@ impl<W: Write> StreamWriter<W> {
         Self {
             writer,
             hasher: Sha256::new(),
+            #[cfg(test)]
+            failure: None,
+            #[cfg(test)]
+            bytes_written: 0,
         }
     }
+
+    #[cfg(test)]
+    fn with_failure(writer: W, failure: Option<CheckpointFailurePoint>) -> Self {
+        let mut output = Self::new(writer);
+        output.failure = failure;
+        output
+    }
+
     fn write_hashed(&mut self, bytes: &[u8]) -> Result<()> {
+        #[cfg(test)]
+        if matches!(
+            self.failure,
+            Some(CheckpointFailurePoint::Serialize | CheckpointFailurePoint::Write)
+        ) {
+            let limit = if self.failure == Some(CheckpointFailurePoint::Serialize) {
+                20
+            } else {
+                4096
+            };
+            if self.bytes_written.saturating_add(bytes.len()) > limit {
+                let prefix = limit.saturating_sub(self.bytes_written);
+                self.writer.write_all(&bytes[..prefix])?;
+                self.bytes_written += prefix;
+                return if self.failure == Some(CheckpointFailurePoint::Serialize) {
+                    Err(TrainingError::AllocationFailed)
+                } else {
+                    Err(TrainingError::Io(std::io::ErrorKind::Other))
+                };
+            }
+            self.writer.write_all(bytes)?;
+            self.bytes_written += bytes.len();
+        }
+        #[cfg(test)]
+        if !matches!(
+            self.failure,
+            Some(CheckpointFailurePoint::Serialize | CheckpointFailurePoint::Write)
+        ) {
+            self.writer.write_all(bytes)?;
+            self.bytes_written += bytes.len();
+        }
+        #[cfg(not(test))]
         self.writer.write_all(bytes)?;
         self.hasher.update(bytes);
         Ok(())
@@ -626,7 +715,15 @@ impl<W: Write> StreamWriter<W> {
 
 impl StreamWriter<BufWriter<File>> {
     fn flush_sync(&mut self) -> Result<()> {
+        #[cfg(test)]
+        if self.failure == Some(CheckpointFailurePoint::Flush) {
+            return Err(TrainingError::Io(std::io::ErrorKind::Other));
+        }
         self.writer.flush()?;
+        #[cfg(test)]
+        if self.failure == Some(CheckpointFailurePoint::FileSync) {
+            return Err(TrainingError::Io(std::io::ErrorKind::Other));
+        }
         self.writer.get_ref().sync_all()?;
         Ok(())
     }
@@ -2166,18 +2263,106 @@ mod tests {
         CheckpointCodec::write_atomic(&path, &old).unwrap();
         let newer = snapshot(&identity, config, &model, &optimizer, 1);
         assert_eq!(
-            CheckpointCodec::write_atomic_impl(&path, &newer, true, false),
+            CheckpointCodec::write_atomic_impl(&path, &newer, true, false, None),
             Err(TrainingError::Io(std::io::ErrorKind::Other))
         );
         let still_old = CheckpointCodec::load(&path, &identity, config, &tokenizer).unwrap();
         assert_eq!(still_old.counters.checkpoint_sequence, 0);
         assert_eq!(
-            CheckpointCodec::write_atomic_impl(&path, &newer, false, true),
+            CheckpointCodec::write_atomic_impl(&path, &newer, false, true, None),
             Err(TrainingError::PublicationDurabilityUncertain)
         );
         let already_published =
             CheckpointCodec::load(&path, &identity, config, &tokenizer).unwrap();
         assert_eq!(already_published.counters.checkpoint_sequence, 1);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn initial_checkpoint_io_fault_boundaries_preserve_or_publish_authoritative_state() {
+        let tokenizer = tokenizer();
+        let identity = identity(&tokenizer);
+        let config = config();
+        let model = Transformer::new(
+            Config::RESEARCH_CANDIDATE,
+            &tokenizer,
+            config.seed(),
+            config.autograd_limits(),
+        )
+        .unwrap();
+        let optimizer = AdamW::new(model.parameters(), config.optimizer()).unwrap();
+        let path = root();
+        let old = snapshot(&identity, config, &model, &optimizer, 0);
+        let snapshot_metadata_bytes = old.entries.capacity() * std::mem::size_of::<Entry<'_>>()
+            + old
+                .entries
+                .iter()
+                .map(|entry| {
+                    entry.name.capacity() + entry.shape.capacity() * std::mem::size_of::<u32>()
+                })
+                .sum::<usize>();
+        assert!(snapshot_metadata_bytes <= 256 * 1024);
+        CheckpointCodec::write_atomic(&path, &old).unwrap();
+        let newer = snapshot(&identity, config, &model, &optimizer, 1);
+
+        for (point, expected_error) in [
+            (
+                CheckpointFailurePoint::Serialize,
+                TrainingError::AllocationFailed,
+            ),
+            (
+                CheckpointFailurePoint::Write,
+                TrainingError::Io(std::io::ErrorKind::Other),
+            ),
+            (
+                CheckpointFailurePoint::Flush,
+                TrainingError::Io(std::io::ErrorKind::Other),
+            ),
+            (
+                CheckpointFailurePoint::FileSync,
+                TrainingError::Io(std::io::ErrorKind::Other),
+            ),
+            (
+                CheckpointFailurePoint::Rename,
+                TrainingError::Io(std::io::ErrorKind::Other),
+            ),
+        ] {
+            assert_eq!(
+                CheckpointCodec::write_atomic_impl(&path, &newer, false, false, Some(point)),
+                Err(expected_error),
+                "fault point {point:?}"
+            );
+            let preserved = CheckpointCodec::load(&path, &identity, config, &tokenizer).unwrap();
+            assert_eq!(preserved.counters.checkpoint_sequence, 0);
+            let entries: Vec<_> = fs::read_dir(&path)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(entries, [std::ffi::OsString::from("checkpoint.xyckpt")]);
+        }
+
+        assert_eq!(
+            CheckpointCodec::write_atomic_impl(
+                &path,
+                &newer,
+                false,
+                false,
+                Some(CheckpointFailurePoint::DirectorySync),
+            ),
+            Err(TrainingError::PublicationDurabilityUncertain)
+        );
+        let published = CheckpointCodec::load(&path, &identity, config, &tokenizer).unwrap();
+        assert_eq!(published.counters.checkpoint_sequence, 1);
+        assert_eq!(
+            fs::read_dir(&path).unwrap().count(),
+            1,
+            "publication must leave no temporary checkpoint sibling"
+        );
+        println!(
+            "TASK006 H2 checkpoint_snapshot_metadata_bytes={snapshot_metadata_bytes} writer_buffer_bytes={} runtime_metadata_allowance_bytes={}",
+            IO_BUFFER,
+            256 * 1024
+        );
         fs::remove_dir_all(path).unwrap();
     }
 
