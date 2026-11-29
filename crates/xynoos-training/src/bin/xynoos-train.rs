@@ -18,7 +18,7 @@ use xynoos_data::{
     BatchConfig, Dataset, DatasetLimits, FittedTokenizer, ManifestValidator, Split, StreamConfig,
     Tail,
 };
-use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, SpecialToken, TokenizerLimits};
+use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, TokenizerLimits};
 use xynoos_training::{
     AdvisoryLock, CheckpointCodec, DecodingStrategy, EvaluationLimits, GenerationRequest,
     InferenceLimits, LinearWarmupDecay, LockError, NativeInferenceModel, RunIdentity, RunJournal,
@@ -2198,6 +2198,7 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xynoos_tokenizer::SpecialToken;
 
     struct Scratch(PathBuf);
 
