@@ -206,6 +206,11 @@ struct LaunchLock {
     _lock: AdvisoryLock,
 }
 
+struct InferenceLineageLock {
+    _run_lock: AdvisoryLock,
+    _inference_lock: AdvisoryLock,
+}
+
 fn main() {
     let values: Vec<String> = env::args().skip(1).collect();
     if is_help_request(&values) {
@@ -321,7 +326,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     println!(
                         "{}",
                         json!({
-                            "status": if live_run_lock(&args.root).map_err(report)? { "active" } else if failure_report.is_some() || failed_final { "failed" } else if final_report.is_some() { "finished" } else { "interrupted" },
+                            "status": if training_status_active(&args.root).map_err(report)? { "active" } else if failure_report.is_some() || failed_final { "failed" } else if final_report.is_some() { "finished" } else { "interrupted" },
                             "experiment_id": prepared.experiment_id,
                             "run_config_sha256": hex(&prepared.config.digest(&prepared.identity)),
                             "journal": {
@@ -416,9 +421,13 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             .as_secs()
                             .min(InferenceLimits::MAX_RUNTIME.as_secs()),
                     );
+                    let runtime_duration = validate_inference_runtime_cap(
+                        runtime_limit,
+                        prepared.config.limits().max_attempt_runtime().as_secs(),
+                    )
+                    .map_err(report)?;
                     let remaining_runtime =
-                        remaining_runtime(command_started, Duration::from_secs(runtime_limit))
-                            .map_err(report)?;
+                        remaining_runtime(command_started, runtime_duration).map_err(report)?;
                     let context_limit = generation
                         .context_limit
                         .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
@@ -830,6 +839,22 @@ fn remaining_runtime(started: std::time::Instant, limit: Duration) -> CliResult<
         .checked_sub(started.elapsed())
         .filter(|remaining| !remaining.is_zero())
         .ok_or_else(|| "CLI inference runtime limit expired during source admission".into())
+}
+
+fn validate_inference_runtime_cap(
+    runtime_limit_seconds: u64,
+    immutable_attempt_limit_seconds: u64,
+) -> CliResult<Duration> {
+    if runtime_limit_seconds == 0
+        || runtime_limit_seconds > InferenceLimits::MAX_RUNTIME.as_secs()
+        || runtime_limit_seconds > immutable_attempt_limit_seconds
+    {
+        return Err(format!(
+            "inference runtime limit must be positive and no greater than the immutable attempt limit or {} seconds",
+            InferenceLimits::MAX_RUNTIME.as_secs()
+        ));
+    }
+    Ok(Duration::from_secs(runtime_limit_seconds))
 }
 
 fn validate_inference_memory_cap(memory_limit: usize) -> CliResult<()> {
@@ -1460,19 +1485,32 @@ fn acquire_launch_lock(root: &Path) -> CliResult<LaunchLock> {
     }
 }
 
-fn acquire_generation_lineage_lock(root: &Path) -> CliResult<LaunchLock> {
-    if live_run_lock(root)? {
-        return Err("cannot load a checkpoint while its training lineage is active".into());
-    }
-    match AdvisoryLock::acquire(&root.join(".inference.lock")) {
-        Ok(lock) => Ok(LaunchLock { _lock: lock }),
+fn acquire_generation_lineage_lock(root: &Path) -> CliResult<InferenceLineageLock> {
+    let run_lock = match AdvisoryLock::acquire(&root.join(".run.lock")) {
+        Ok(lock) => lock,
+        Err(LockError::Contended) if live_inference_lock(root)? => {
+            return Err("another inference request owns this experiment lineage".into());
+        }
         Err(LockError::Contended) => {
-            Err("another inference request owns this experiment lineage".into())
+            return Err("cannot load a checkpoint while its training lineage is active".into());
         }
         Err(LockError::RecoveryFailure(kind)) => {
-            Err(format!("inference lock recovery failed: {kind:?}"))
+            return Err(format!("run lock recovery failed: {kind:?}"));
         }
-    }
+    };
+    let inference_lock = match AdvisoryLock::acquire(&root.join(".inference.lock")) {
+        Ok(lock) => lock,
+        Err(LockError::Contended) => {
+            return Err("another inference request owns this experiment lineage".into());
+        }
+        Err(LockError::RecoveryFailure(kind)) => {
+            return Err(format!("inference lock recovery failed: {kind:?}"));
+        }
+    };
+    Ok(InferenceLineageLock {
+        _run_lock: run_lock,
+        _inference_lock: inference_lock,
+    })
 }
 
 fn reject_training_during_inference(root: &Path) -> CliResult<()> {
@@ -1920,6 +1958,10 @@ fn live_inference_lock(root: &Path) -> CliResult<bool> {
     live_kernel_lock(root, ".inference.lock", "inference")
 }
 
+fn training_status_active(root: &Path) -> CliResult<bool> {
+    Ok(live_run_lock(root)? && !live_inference_lock(root)?)
+}
+
 fn live_kernel_lock(root: &Path, filename: &str, kind: &str) -> CliResult<bool> {
     match AdvisoryLock::is_held(&root.join(filename)) {
         Ok(held) => Ok(held),
@@ -2330,14 +2372,19 @@ mod tests {
     }
 
     #[test]
-    fn inference_lock_is_distinct_from_training_status_and_excludes_admission() {
+    fn inference_holds_shared_lineage_lock_without_masquerading_as_training() {
         let scratch = Scratch::new("generate-lineage-lock");
         let root = scratch.0.join("artifacts");
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         let lock = acquire_generation_lineage_lock(&root).unwrap();
         assert!(live_inference_lock(&root).unwrap());
-        assert!(!live_run_lock(&root).unwrap());
+        assert!(live_run_lock(&root).unwrap());
+        assert!(!training_status_active(&root).unwrap());
+        assert!(matches!(
+            AdvisoryLock::acquire(&root.join(".run.lock")),
+            Err(LockError::Contended)
+        ));
         assert!(reject_training_during_inference(&root).is_err());
         drop(lock);
         assert!(!live_inference_lock(&root).unwrap());
@@ -2346,6 +2393,7 @@ mod tests {
 
         let training = AdvisoryLock::acquire(&root.join(".run.lock")).unwrap();
         assert!(acquire_generation_lineage_lock(&root).is_err());
+        assert!(training_status_active(&root).unwrap());
         drop(training);
     }
 
@@ -2353,6 +2401,9 @@ mod tests {
     fn inference_limits_reject_oversized_cli_caps_and_expired_preparation_time() {
         assert!(validate_inference_memory_cap(ResourceLimits::MAX_BYTES).is_ok());
         assert!(validate_inference_memory_cap(ResourceLimits::MAX_BYTES + 1).is_err());
+        assert!(validate_inference_runtime_cap(15, 15).is_ok());
+        assert!(validate_inference_runtime_cap(16, 15).is_err());
+        assert!(validate_inference_runtime_cap(121, 121).is_err());
         assert!(remaining_runtime(std::time::Instant::now(), Duration::ZERO).is_err());
         assert!(remaining_runtime(std::time::Instant::now(), Duration::from_secs(1)).is_ok());
     }
