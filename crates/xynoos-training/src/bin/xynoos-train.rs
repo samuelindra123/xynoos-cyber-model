@@ -18,11 +18,12 @@ use xynoos_data::{
     BatchConfig, Dataset, DatasetLimits, FittedTokenizer, ManifestValidator, Split, StreamConfig,
     Tail,
 };
-use xynoos_tokenizer::{Boundaries, TokenizerLimits};
+use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, TokenizerLimits};
 use xynoos_training::{
-    AdvisoryLock, CheckpointCodec, EvaluationLimits, LinearWarmupDecay, LockError, RunIdentity,
-    RunJournal, RunLimits, StopToken, Trainer, TrainingConfig, TrainingMemoryPlan,
-    attest_source_checkout,
+    AdvisoryLock, CheckpointCodec, DecodingStrategy, EvaluationLimits, GenerationRequest,
+    InferenceLimits, LinearWarmupDecay, LockError, NativeInferenceModel, RunIdentity, RunJournal,
+    RunLimits, StopToken, Trainer, TrainingConfig, TrainingMemoryPlan, attest_source_checkout,
+    process_vm_hwm_bytes,
 };
 
 const CONFIG_MAX: usize = 16 * 1024;
@@ -41,6 +42,21 @@ enum CommandKind {
     Status,
     Stop,
     InspectCheckpoint,
+    Generate,
+}
+
+struct GenerateArgs {
+    prompt: String,
+    max_tokens: usize,
+    seed: u64,
+    temperature: f32,
+    top_k: usize,
+    checkpoint_sha256: String,
+    tokenizer_sha256: String,
+    work_limit: Option<u64>,
+    memory_limit_bytes: Option<usize>,
+    runtime_limit_seconds: Option<u64>,
+    context_limit: Option<usize>,
 }
 
 struct Args {
@@ -48,6 +64,7 @@ struct Args {
     config: Option<PathBuf>,
     root: PathBuf,
     detached: bool,
+    generate: Option<GenerateArgs>,
 }
 
 struct Prepared {
@@ -211,15 +228,21 @@ fn dispatch(args: Args) -> Result<(), i32> {
         return Err(report(error));
     }
     let detached_child = env::var_os("XYNOOS_TRAIN_DETACHED_CHILD").is_some();
-    if matches!(args.command, CommandKind::Run | CommandKind::Resume) {
+    if matches!(
+        args.command,
+        CommandKind::Run | CommandKind::Resume | CommandKind::Generate
+    ) {
         ensure_artifact_root_outside_checkout(&args.root).map_err(report)?;
     }
-    let _launch_lock =
-        if matches!(args.command, CommandKind::Run | CommandKind::Resume) && !detached_child {
-            Some(acquire_launch_lock(&args.root).map_err(report)?)
-        } else {
-            None
-        };
+    let _launch_lock = if matches!(
+        args.command,
+        CommandKind::Run | CommandKind::Resume | CommandKind::Generate
+    ) && !detached_child
+    {
+        Some(acquire_launch_lock(&args.root).map_err(report)?)
+    } else {
+        None
+    };
     match args.command {
         CommandKind::Stop => {
             if let Err(error) = read_sidecar(&args.root) {
@@ -243,6 +266,11 @@ fn dispatch(args: Args) -> Result<(), i32> {
                 && live_run_lock(&args.root).map_err(report)?
             {
                 return Err(report("another process owns this experiment lineage"));
+            }
+            if args.command == CommandKind::Generate && live_run_lock(&args.root).map_err(report)? {
+                return Err(report(
+                    "cannot load a checkpoint while its training lineage is active",
+                ));
             }
             match args.command {
                 CommandKind::Validate => {
@@ -338,6 +366,178 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     );
                     Ok(())
                 }
+                CommandKind::Generate => {
+                    let generation = args
+                        .generate
+                        .as_ref()
+                        .ok_or_else(|| report("generation arguments are required".to_owned()))?;
+                    if generation.tokenizer_sha256 != hex(&prepared.identity.tokenizer_sha256()) {
+                        return Err(report(
+                            "tokenizer identity does not match --tokenizer-sha256",
+                        ));
+                    }
+                    let work_limit = generation.work_limit.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .cumulative_work()
+                            .min(InferenceLimits::MAX_WORK_UNITS),
+                    );
+                    let memory_limit = generation.memory_limit_bytes.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .owned_memory_bytes()
+                            .min(prepared.config.autograd_limits().max_bytes()),
+                    );
+                    let runtime_limit = generation.runtime_limit_seconds.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .max_attempt_runtime()
+                            .as_secs()
+                            .min(InferenceLimits::MAX_RUNTIME.as_secs()),
+                    );
+                    let context_limit = generation
+                        .context_limit
+                        .unwrap_or(prepared.config.model().context);
+                    let limits = InferenceLimits::new(
+                        context_limit,
+                        generation.max_tokens,
+                        work_limit,
+                        memory_limit,
+                        Duration::from_secs(runtime_limit),
+                    )
+                    .map_err(report)?;
+                    let model = NativeInferenceModel::load_checkpoint(
+                        &args.root,
+                        &prepared.identity,
+                        prepared.config,
+                        prepared.tokenizer.model(),
+                        limits,
+                    )
+                    .map_err(report)?;
+                    if generation.checkpoint_sha256 != hex(&model.checkpoint_sha256()) {
+                        return Err(report(
+                            "checkpoint identity does not match --checkpoint-sha256",
+                        ));
+                    }
+                    let strategy = if generation.temperature == 0.0 {
+                        if generation.top_k != 0 {
+                            return Err(report("--top-k requires positive --temperature"));
+                        }
+                        DecodingStrategy::Greedy
+                    } else {
+                        DecodingStrategy::Sample {
+                            temperature: generation.temperature,
+                            top_k: generation.top_k,
+                        }
+                    };
+                    let request =
+                        GenerationRequest::new(generation.max_tokens, generation.seed, strategy)
+                            .map_err(report)?;
+                    let result = model
+                        .generate(prepared.tokenizer.model(), &generation.prompt, request)
+                        .map_err(report)?;
+                    let output_memory_available = memory_limit
+                        .checked_sub(result.owned_memory_peak_bytes)
+                        .ok_or_else(|| {
+                            report("generation exceeded its reserved memory limit".to_owned())
+                        })?;
+                    let output_bytes_limit =
+                        (output_memory_available / 16).min(TokenizerLimits::MAX.output_bytes);
+                    let output_memory_reservation = output_bytes_limit
+                        .checked_mul(16)
+                        .ok_or_else(|| report("output memory reservation overflow".to_owned()))?;
+                    let cli_owned_memory_bound = result
+                        .owned_memory_peak_bytes
+                        .checked_add(output_memory_reservation)
+                        .ok_or_else(|| report("inference memory bound overflow".to_owned()))?;
+                    let tokenizer_retained_bytes = prepared
+                        .tokenizer
+                        .model()
+                        .retained_bytes()
+                        .map_err(report)?;
+                    let mut decode_limits = TokenizerLimits::MAX;
+                    decode_limits.output_bytes = output_bytes_limit;
+                    decode_limits.output_tokens = result.generated_token_ids.len();
+                    decode_limits.buffer_bytes = tokenizer_retained_bytes
+                        .checked_add(output_bytes_limit)
+                        .ok_or_else(|| report("decode memory limit overflow".to_owned()))?
+                        .min(TokenizerLimits::MAX.buffer_bytes);
+                    let decoded_bytes = prepared
+                        .tokenizer
+                        .model()
+                        .decode(
+                            &result.generated_token_ids,
+                            SpecialDecodePolicy::Omit,
+                            decode_limits,
+                        )
+                        .map_err(|error| report(format!("generated token decode: {error:?}")))?;
+                    let process_vm_hwm_bytes =
+                        process_vm_hwm_bytes().or(result.process_vm_hwm_bytes);
+                    let generated_text_is_utf8 = std::str::from_utf8(&decoded_bytes).is_ok();
+                    let decoded = String::from_utf8_lossy(&decoded_bytes).into_owned();
+                    let generated_bytes_hex = hex(&decoded_bytes);
+                    let model_config = model.model_config();
+                    println!(
+                        "{}",
+                        json!({
+                            "status": "generated",
+                            "model": {
+                                "model_id": xynoos_training::MODEL_ID,
+                                "vocabulary": model_config.vocabulary,
+                                "width": model_config.width,
+                                "layers": model_config.layers,
+                                "heads": model_config.heads,
+                                "ffn": model_config.ffn,
+                                "context": model_config.context,
+                                "parameter_count": model.parameter_count(),
+                                "source_revision": model.source_revision(),
+                                "initialization_seed": model.initialization_seed(),
+                                "checkpoint_optimizer_step": model.checkpoint_optimizer_step(),
+                                "parameter_sha256": hex(&model.parameter_sha256()),
+                            },
+                            "checkpoint": {
+                                "sha256": hex(&model.checkpoint_sha256()),
+                                "configuration_sha256": hex(&model.configuration_sha256()),
+                                "bytes": model.checkpoint_bytes(),
+                            },
+                            "tokenizer": {
+                                "algorithm": prepared.tokenizer.model().algorithm(),
+                                "sha256": hex(&model.tokenizer_sha256()),
+                                "prompt_token_ids": result.prompt_token_ids,
+                            },
+                            "generation": {
+                                "seed": generation.seed,
+                                "strategy": if generation.temperature == 0.0 { "greedy" } else { "sample" },
+                                "temperature": generation.temperature,
+                                "top_k": generation.top_k,
+                                "max_new_tokens": generation.max_tokens,
+                                "generated_token_ids": result.generated_token_ids,
+                                "generated_text": decoded,
+                                "generated_text_is_utf8": generated_text_is_utf8,
+                                "generated_bytes_hex": generated_bytes_hex,
+                                "finish_reason": result.finish_reason.as_str(),
+                                "forward_passes": result.forward_passes,
+                                "load_elapsed_ms": model.load_elapsed().as_secs_f64() * 1000.0,
+                                "first_token_latency_ms": result.first_token_latency.map(|value| value.as_secs_f64() * 1000.0),
+                                "generation_elapsed_ms": result.generation_elapsed.as_secs_f64() * 1000.0,
+                                "tokens_per_second": result.tokens_per_second,
+                                "load_work_units": result.load_work_units,
+                                "tokenizer_work_limit_units": result.tokenizer_work_limit_units,
+                                "forward_work_units": result.forward_work_units,
+                                "total_work_bound_units": result.total_work_bound_units,
+                                "loading_memory_bound_bytes": model.loading_memory_bound_bytes(),
+                                "owned_memory_peak_bytes": result.owned_memory_peak_bytes,
+                                "output_memory_reservation_bytes": output_memory_reservation,
+                                "inference_memory_bound_bytes": cli_owned_memory_bound,
+                                "process_vm_hwm_bytes": process_vm_hwm_bytes,
+                            },
+                        })
+                    );
+                    Ok(())
+                }
                 CommandKind::Stop => unreachable!(),
             }
         }
@@ -356,11 +556,23 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         "status" => CommandKind::Status,
         "stop" => CommandKind::Stop,
         "inspect-checkpoint" => CommandKind::InspectCheckpoint,
+        "generate" => CommandKind::Generate,
         _ => return Err("unknown command".into()),
     };
     let mut config = None;
     let mut root = None;
     let mut detached = false;
+    let mut prompt = None;
+    let mut max_tokens = None;
+    let mut seed = None;
+    let mut temperature = None;
+    let mut top_k = None;
+    let mut checkpoint_sha256 = None;
+    let mut tokenizer_sha256 = None;
+    let mut work_limit = None;
+    let mut memory_limit_bytes = None;
+    let mut runtime_limit_seconds = None;
+    let mut context_limit = None;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
@@ -381,6 +593,92 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
             {
                 detached = true;
             }
+            "--prompt" if command == CommandKind::Generate && prompt.is_none() => {
+                index += 1;
+                prompt = Some(args.get(index).ok_or("missing --prompt value")?.clone());
+            }
+            "--max-tokens" if command == CommandKind::Generate && max_tokens.is_none() => {
+                index += 1;
+                max_tokens = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --max-tokens value")?,
+                    "maximum generated tokens",
+                )?);
+            }
+            "--seed" if command == CommandKind::Generate && seed.is_none() => {
+                index += 1;
+                seed = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --seed value")?,
+                    "generation seed",
+                )?);
+            }
+            "--temperature" if command == CommandKind::Generate && temperature.is_none() => {
+                index += 1;
+                temperature = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --temperature value")?,
+                    "temperature",
+                )?);
+            }
+            "--top-k" if command == CommandKind::Generate && top_k.is_none() => {
+                index += 1;
+                top_k = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --top-k value")?,
+                    "top-k",
+                )?);
+            }
+            "--checkpoint-sha256"
+                if command == CommandKind::Generate && checkpoint_sha256.is_none() =>
+            {
+                index += 1;
+                checkpoint_sha256 = Some(
+                    args.get(index)
+                        .ok_or("missing --checkpoint-sha256 value")?
+                        .clone(),
+                );
+            }
+            "--tokenizer-sha256"
+                if command == CommandKind::Generate && tokenizer_sha256.is_none() =>
+            {
+                index += 1;
+                tokenizer_sha256 = Some(
+                    args.get(index)
+                        .ok_or("missing --tokenizer-sha256 value")?
+                        .clone(),
+                );
+            }
+            "--work-limit" if command == CommandKind::Generate && work_limit.is_none() => {
+                index += 1;
+                work_limit = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --work-limit value")?,
+                    "work limit",
+                )?);
+            }
+            "--memory-limit-bytes"
+                if command == CommandKind::Generate && memory_limit_bytes.is_none() =>
+            {
+                index += 1;
+                memory_limit_bytes = Some(parse_cli_value(
+                    args.get(index)
+                        .ok_or("missing --memory-limit-bytes value")?,
+                    "memory limit",
+                )?);
+            }
+            "--runtime-limit-seconds"
+                if command == CommandKind::Generate && runtime_limit_seconds.is_none() =>
+            {
+                index += 1;
+                runtime_limit_seconds = Some(parse_cli_value(
+                    args.get(index)
+                        .ok_or("missing --runtime-limit-seconds value")?,
+                    "runtime limit",
+                )?);
+            }
+            "--context-limit" if command == CommandKind::Generate && context_limit.is_none() => {
+                index += 1;
+                context_limit = Some(parse_cli_value(
+                    args.get(index).ok_or("missing --context-limit value")?,
+                    "context limit",
+                )?);
+            }
             _ => return Err(format!("unknown or duplicate argument: {}", args[index])),
         }
         index += 1;
@@ -399,12 +697,59 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
     if command == CommandKind::Stop && config.is_some() {
         return Err("stop accepts only --artifact-root".into());
     }
+    let generate = if command == CommandKind::Generate {
+        let checkpoint_sha256 = checkpoint_sha256.ok_or("--checkpoint-sha256 is required")?;
+        let tokenizer_sha256 = tokenizer_sha256.ok_or("--tokenizer-sha256 is required")?;
+        if !is_sha256_hex(&checkpoint_sha256) || !is_sha256_hex(&tokenizer_sha256) {
+            return Err(
+                "checkpoint and tokenizer identities must be lowercase SHA-256 values".into(),
+            );
+        }
+        Some(GenerateArgs {
+            prompt: prompt.ok_or("--prompt is required")?,
+            max_tokens: max_tokens.ok_or("--max-tokens is required")?,
+            seed: seed.ok_or("--seed is required")?,
+            temperature: temperature.unwrap_or(0.0),
+            top_k: top_k.unwrap_or(0),
+            checkpoint_sha256,
+            tokenizer_sha256,
+            work_limit,
+            memory_limit_bytes,
+            runtime_limit_seconds,
+            context_limit,
+        })
+    } else {
+        if prompt.is_some()
+            || max_tokens.is_some()
+            || seed.is_some()
+            || checkpoint_sha256.is_some()
+            || tokenizer_sha256.is_some()
+            || work_limit.is_some()
+            || memory_limit_bytes.is_some()
+            || runtime_limit_seconds.is_some()
+            || context_limit.is_some()
+            || temperature.is_some()
+            || top_k.is_some()
+        {
+            return Err("generation arguments require the generate command".into());
+        }
+        None
+    };
     Ok(Args {
         command,
         config,
         root,
         detached,
+        generate,
     })
+}
+
+fn parse_cli_value<T: std::str::FromStr>(value: &str, label: &str) -> CliResult<T> {
+    value.parse().map_err(|_| format!("invalid {label}"))
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(is_lower_hex)
 }
 
 fn prepare(config_path: &Path) -> CliResult<Prepared> {
@@ -1646,7 +1991,7 @@ fn report(error: impl std::fmt::Display) -> i32 {
 
 fn print_help() {
     eprintln!(
-        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json] [--detach]"
+        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N]"
     );
 }
 
@@ -1786,5 +2131,57 @@ mod tests {
             ..ProcessIdentity::current().unwrap()
         };
         assert!(!missing.is_same_process_alive().unwrap());
+    }
+
+    #[test]
+    fn generate_arguments_require_both_artifact_hashes_and_reject_duplicates() {
+        let scratch = Scratch::new("generate-arguments");
+        let root = scratch.0.join("artifacts");
+        let mut valid = vec![
+            "generate".to_owned(),
+            "--config".to_owned(),
+            scratch.0.join("experiment.json").display().to_string(),
+            "--artifact-root".to_owned(),
+            root.display().to_string(),
+            "--prompt".to_owned(),
+            "test".to_owned(),
+            "--max-tokens".to_owned(),
+            "4".to_owned(),
+            "--seed".to_owned(),
+            "7".to_owned(),
+            "--checkpoint-sha256".to_owned(),
+            "ab".repeat(32),
+            "--tokenizer-sha256".to_owned(),
+            "cd".repeat(32),
+        ];
+        let parsed = parse_args(valid.clone()).unwrap();
+        let generation = parsed.generate.unwrap();
+        assert_eq!(generation.prompt, "test");
+        assert_eq!(generation.max_tokens, 4);
+        assert_eq!(generation.seed, 7);
+
+        valid.extend(["--temperature".to_owned(), "1.0".to_owned()]);
+        valid.extend(["--temperature".to_owned(), "2.0".to_owned()]);
+        assert!(
+            matches!(parse_args(valid), Err(ref error) if error.contains("unknown or duplicate argument"))
+        );
+
+        let missing_identity = vec![
+            "generate".to_owned(),
+            "--config".to_owned(),
+            scratch.0.join("experiment.json").display().to_string(),
+            "--artifact-root".to_owned(),
+            root.display().to_string(),
+            "--prompt".to_owned(),
+            "test".to_owned(),
+            "--max-tokens".to_owned(),
+            "1".to_owned(),
+            "--seed".to_owned(),
+            "0".to_owned(),
+        ];
+        assert!(matches!(
+            parse_args(missing_identity),
+            Err(ref error) if error.contains("--checkpoint-sha256 is required")
+        ));
     }
 }

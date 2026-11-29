@@ -10,7 +10,15 @@ use std::{
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use xynoos_training::AdvisoryLock;
+use xynoos_autograd::{AdamW, AdamWConfig, ResourceLimits};
+use xynoos_data::{BatchConfig, DatasetLimits, ManifestValidator, Split, StreamConfig, Tail};
+use xynoos_tokenizer::{Boundaries, TokenizerLimits};
+use xynoos_training::{
+    AdvisoryLock, CheckpointCodec, CheckpointCounters, CheckpointSnapshot, EvaluationLimits,
+    LinearWarmupDecay, RunIdentity, RunLimits, TrainingConfig, TrainingMemoryPlan,
+    attest_source_checkout,
+};
+use xynoos_transformer::{Config, Transformer};
 
 const DATA_FIXTURE: &str = include_str!("../../xynoos-data/tests/fixtures/task004.json");
 const EXE: &str = env!("CARGO_BIN_EXE_xynoos-train");
@@ -122,6 +130,117 @@ fn cli(command: &str, config: Option<&Path>, root: &Path, extras: &[&str]) -> Ou
     }
     process.arg("--artifact-root").arg(root).args(extras);
     process.output().unwrap()
+}
+
+fn write_step_zero_control(config_path: &Path, data_root: &Path, artifact_root: &Path) -> String {
+    let config_value: Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+    let memory = TrainingMemoryPlan::candidate(4 * 1024 * 1024, 64 * 1024 * 1024).unwrap();
+    let mut dataset_limits = DatasetLimits::MAX;
+    let per_stream_dataset_bytes = memory.dataset_buffer_bytes() / 2;
+    let document_bytes = (per_stream_dataset_bytes / 2).max(1);
+    let stream_buffer = per_stream_dataset_bytes - document_bytes;
+    dataset_limits.metadata_bytes = memory.dataset_metadata_bytes();
+    dataset_limits.document_bytes = document_bytes.min(DatasetLimits::MAX.document_bytes);
+    dataset_limits.reader_bytes = memory.reader_buffer_bytes() / 2;
+    dataset_limits.token_buffer_bytes = stream_buffer;
+    dataset_limits.sequence_length = 32;
+    dataset_limits.batch_size = 1;
+    dataset_limits.batch_positions = 32;
+    let dataset = ManifestValidator::open(data_root, dataset_limits).unwrap();
+    let tokenizer_bytes = fs::read(config_path.parent().unwrap().join("tokenizer.tsv")).unwrap();
+    let fit_bytes = fs::read(config_path.parent().unwrap().join("tokenizer-fit.jsonl")).unwrap();
+    let tokenizer = dataset
+        .verify_fit(&fit_bytes, &tokenizer_bytes, TokenizerLimits::MAX)
+        .unwrap();
+    let stream = StreamConfig {
+        batch: BatchConfig {
+            sequence_length: 32,
+            stride: 32,
+            batch_size: 1,
+            tail: Tail::Drop,
+            pad_final_batch: false,
+        },
+        boundaries: Boundaries {
+            bos: true,
+            eos: true,
+        },
+        tokenizer_limits: TokenizerLimits {
+            buffer_bytes: stream_buffer,
+            ..TokenizerLimits::MAX
+        },
+    };
+    let train = dataset
+        .fitted_batches(Split::Train, &tokenizer, stream)
+        .unwrap();
+    let validation = dataset
+        .fitted_batches(Split::Validation, &tokenizer, stream)
+        .unwrap();
+    let source = attest_source_checkout(
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        "samuelindra123/xynoos-cyber-model",
+        config_value["source_revision"].as_str().unwrap(),
+    )
+    .unwrap();
+    let identity = RunIdentity::from_standard_dataset(
+        source,
+        &dataset,
+        tokenizer.model(),
+        train.order_identity(),
+        validation.order_identity(),
+    )
+    .unwrap();
+    let config = TrainingConfig::new(
+        AdamWConfig::new(0.9, 0.999, 1e-8, 0.01).unwrap(),
+        LinearWarmupDecay::new(10, 2, 0.0001, 0.00001).unwrap(),
+        RunLimits::new(
+            1,
+            10,
+            320,
+            320,
+            8_000_000_000,
+            64 * 1024 * 1024,
+            Duration::from_secs(30),
+            Duration::from_secs(15),
+            1,
+            1,
+        )
+        .unwrap(),
+        memory,
+        ResourceLimits::new(64 * 1024 * 1024, 100_000, 100_000, 100_000_000),
+        Some(1.0),
+        42,
+    )
+    .unwrap()
+    .with_validation_limits(
+        EvaluationLimits::new(1, 65_536, 100_000_000, 64 * 1024 * 1024, 65_536).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        config_value["tokenizer_sha256"],
+        json!(hex(&identity.tokenizer_sha256()))
+    );
+    let model = Transformer::new(
+        Config::RESEARCH_CANDIDATE,
+        tokenizer.model(),
+        config.seed(),
+        ResourceLimits::default(),
+    )
+    .unwrap();
+    let optimizer = AdamW::new(model.parameters(), config.optimizer()).unwrap();
+    let snapshot = CheckpointSnapshot::new(
+        &identity,
+        config,
+        &model,
+        &optimizer,
+        CheckpointCounters::default(),
+    )
+    .unwrap();
+    CheckpointCodec::write_atomic(artifact_root, &snapshot)
+        .unwrap()
+        .sha256
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn json_stdout(output: &Output) -> Value {
@@ -280,6 +399,79 @@ fn stop_and_wait(config: &Path, root: &Path, pid: u32) {
     assert_eq!(status["status"], "finished");
     let checkpoint = json_stdout(&cli("inspect-checkpoint", Some(config), root, &[]));
     assert!(checkpoint["optimizer_step"].as_u64().unwrap() >= 1);
+}
+
+#[test]
+fn generate_cli_loads_explicit_zero_update_checkpoint_and_is_reproducible() {
+    let scratch = Scratch::new();
+    let (config, data_root) = setup(&scratch.0, "task007-inference-control");
+    let artifact_root = scratch.0.join("synthetic-inference-artifacts");
+    fs::create_dir(&artifact_root).unwrap();
+    fs::set_permissions(&artifact_root, fs::Permissions::from_mode(0o700)).unwrap();
+    let checkpoint_sha = write_step_zero_control(&config, &data_root, &artifact_root);
+    let config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    let tokenizer_sha = config_value["tokenizer_sha256"].as_str().unwrap();
+    let extras = [
+        "--prompt",
+        "small control",
+        "--max-tokens",
+        "3",
+        "--seed",
+        "17",
+        "--checkpoint-sha256",
+        &checkpoint_sha,
+        "--tokenizer-sha256",
+        tokenizer_sha,
+    ];
+    let active_lineage = AdvisoryLock::acquire(&artifact_root.join(".run.lock")).unwrap();
+    let blocked = cli("generate", Some(&config), &artifact_root, &extras);
+    assert_eq!(blocked.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("training lineage is active"));
+    drop(active_lineage);
+    let first = json_stdout(&cli("generate", Some(&config), &artifact_root, &extras));
+    let second = json_stdout(&cli("generate", Some(&config), &artifact_root, &extras));
+    assert_eq!(first["status"], "generated");
+    assert_eq!(first["model"]["checkpoint_optimizer_step"], 0);
+    assert_eq!(first["checkpoint"]["sha256"], checkpoint_sha);
+    assert_eq!(first["tokenizer"]["sha256"], tokenizer_sha);
+    assert_eq!(first["model"]["parameter_count"], 914_400);
+    assert_eq!(
+        first["generation"]["generated_token_ids"],
+        second["generation"]["generated_token_ids"]
+    );
+    assert_eq!(
+        first["generation"]["generated_text"],
+        second["generation"]["generated_text"]
+    );
+    assert_eq!(first["generation"]["seed"], 17);
+    assert!(
+        first["generation"]["total_work_bound_units"]
+            .as_u64()
+            .unwrap()
+            <= 8_000_000_000
+    );
+    assert!(
+        first["generation"]["owned_memory_peak_bytes"]
+            .as_u64()
+            .unwrap()
+            <= 64 * 1024 * 1024
+    );
+    assert!(
+        first["generation"]["process_vm_hwm_bytes"]
+            .as_u64()
+            .is_some()
+    );
+    println!(
+        "TASK007 synthetic_inference checkpoint_bytes={} load_ms={} first_token_ms={:?} generation_ms={} tokens_per_second={:?} inference_memory_bound_bytes={} process_vm_hwm_bytes={:?} total_work_bound_units={}",
+        first["checkpoint"]["bytes"],
+        first["generation"]["load_elapsed_ms"],
+        first["generation"]["first_token_latency_ms"],
+        first["generation"]["generation_elapsed_ms"],
+        first["generation"]["tokens_per_second"],
+        first["generation"]["inference_memory_bound_bytes"],
+        first["generation"]["process_vm_hwm_bytes"],
+        first["generation"]["total_work_bound_units"],
+    );
 }
 
 #[test]

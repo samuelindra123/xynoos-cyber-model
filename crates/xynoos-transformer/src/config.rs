@@ -23,6 +23,7 @@ pub enum Error {
     VocabularyMismatch { model: usize, tokenizer: usize },
     InvalidBatchShape,
     InvalidInventory,
+    InvalidParameterValues,
     Autograd(AutogradError),
 }
 

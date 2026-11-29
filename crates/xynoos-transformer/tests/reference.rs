@@ -157,6 +157,43 @@ fn mathematical_full_forward_backward_and_tying() {
         })
         .unwrap();
     assert_eq!(model.parameter_count(), 7_536);
+    let checkpoint_values: Vec<Vec<f32>> = model
+        .inventory()
+        .map(|(_, id)| model.parameters().value(id).unwrap().data().to_vec())
+        .collect();
+    let restored = Transformer::from_parameter_values(
+        config,
+        &tokenizer,
+        Default::default(),
+        &checkpoint_values,
+    )
+    .unwrap();
+    for ((_, original), (_, loaded)) in model.inventory().zip(restored.inventory()) {
+        assert_eq!(
+            model.parameters().value(original).unwrap().data(),
+            restored.parameters().value(loaded).unwrap().data()
+        );
+    }
+    let mut invalid_values = checkpoint_values.clone();
+    invalid_values[0].pop();
+    assert_eq!(
+        Transformer::from_parameter_values(config, &tokenizer, Default::default(), &invalid_values)
+            .unwrap_err(),
+        Error::InvalidParameterValues
+    );
+    let mut nonfinite_values = checkpoint_values.clone();
+    nonfinite_values[0][0] = f32::NAN;
+    assert_eq!(
+        Transformer::from_parameter_values(
+            config,
+            &tokenizer,
+            Default::default(),
+            &nonfinite_values
+        )
+        .unwrap_err(),
+        Error::InvalidParameterValues
+    );
+
     let baseline = model.parameters().accounted_bytes();
     let revision = model.parameters().revision();
     for (spec, _) in model.inventory() {
@@ -181,6 +218,42 @@ fn mathematical_full_forward_backward_and_tying() {
     output.slice(&[run.loss()], &values(&reference["outputs"]["loss"]));
     output.report("mathematical logits and loss");
     println!("TASK005 mathematical loss {:.9}", run.loss());
+    let valid_prefix = batch
+        .valid
+        .iter()
+        .take(5)
+        .take_while(|&&mask| mask == 1)
+        .count();
+    let forward_reference = model.evaluate(batch.row(0, valid_prefix)).unwrap();
+    let expected_logits = forward_reference.logits().data().to_vec();
+    let forward_only = model.forward_tokens(&batch.input[..valid_prefix]).unwrap();
+    assert_eq!(forward_only.logits().shape(), &[1, valid_prefix, 260]);
+    assert_eq!(
+        forward_only
+            .logits()
+            .data()
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>(),
+        expected_logits
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    );
+    assert!(matches!(
+        model.forward_tokens(&[]),
+        Err(Error::InvalidBatchShape)
+    ));
+    assert!(matches!(
+        model.forward_tokens(&[config.vocabulary as u32]),
+        Err(Error::Autograd(A::InvalidToken { .. }))
+    ));
+    assert!(matches!(
+        model.forward_tokens(&vec![1; config.context + 1]),
+        Err(Error::InvalidBatchShape)
+    ));
+    drop(forward_only);
+    drop(forward_reference);
     let forward_bytes = model.parameters().accounted_bytes();
     let forward_peak = model.parameters().peak_accounted_bytes();
     let (gradients, metrics) = run.gradients().unwrap();

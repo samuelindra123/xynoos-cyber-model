@@ -17,7 +17,7 @@ use xynoos_tokenizer::Tokenizer;
 pub use config::{Config, Error};
 pub use xynoos_autograd::{CandidateReferenceExperimentPolicy, ReferenceBatch};
 
-use config::{add, check_init_work};
+use config::{add, check_init_work, mul};
 use init::SplitMix;
 
 const BLOCK_NAMES: [&str; 9] = [
@@ -82,6 +82,12 @@ pub struct Transformer {
 }
 
 impl Transformer {
+    /// Return the deterministic parameter-registration work bound for a model config.
+    pub fn initialization_work_for(config: Config) -> Result<usize, Error> {
+        let count = config.parameter_count()?;
+        config.initialization_work(count)
+    }
+
     pub fn new(
         config: Config,
         tokenizer: &Tokenizer,
@@ -106,6 +112,36 @@ impl Transformer {
     ) -> Result<Self, Error> {
         Self::build(config, tokenizer, None, limits, |set, spec| {
             set.insert_generated(spec.shape(), |i| Ok(coordinate(spec, i)))?;
+            Ok(())
+        })
+    }
+
+    /// Construct a fixed model from checkpoint coordinates in canonical inventory order.
+    /// Every tensor length and value is checked before the parameter set is created.
+    pub fn from_parameter_values(
+        config: Config,
+        tokenizer: &Tokenizer,
+        limits: ResourceLimits,
+        values: &[Vec<f32>],
+    ) -> Result<Self, Error> {
+        config.parameter_count()?;
+        let entries = config.inventory_len()?;
+        if values.len() != entries {
+            return Err(Error::InvalidParameterValues);
+        }
+        for (index, coordinates) in values.iter().enumerate() {
+            let spec = spec_at(config, entries, index);
+            let expected = spec
+                .shape()
+                .iter()
+                .try_fold(1_usize, |count, &dimension| mul(count, dimension))?;
+            if coordinates.len() != expected || coordinates.iter().any(|value| !value.is_finite()) {
+                return Err(Error::InvalidParameterValues);
+            }
+        }
+        Self::build(config, tokenizer, None, limits, |set, spec| {
+            let coordinates = &values[spec.index()];
+            set.insert_generated(spec.shape(), |index| Ok(coordinates[index]))?;
             Ok(())
         })
     }
@@ -230,6 +266,37 @@ impl Transformer {
             self.config.heads,
             self.config.layers,
         )?))
+    }
+
+    /// Run a native logits-only forward pass over one unpadded token sequence.
+    /// The reference kernels enforce token, context, work, and ledger limits.
+    /// The returned type exposes no backward or gradient operation.
+    pub fn forward_tokens(&self, input: &[u32]) -> Result<ForwardOutput<'_>, Error> {
+        let length = input.len();
+        if length == 0 || length > self.config.context {
+            return Err(Error::InvalidBatchShape);
+        }
+        let mut target = Vec::new();
+        target
+            .try_reserve_exact(length)
+            .map_err(|_| Error::Autograd(xynoos_autograd::AutogradError::AllocationFailed))?;
+        target.extend(input.iter().skip(1).copied());
+        target.push(*input.last().ok_or(Error::InvalidBatchShape)?);
+
+        let mut loss = Vec::new();
+        loss.try_reserve_exact(length)
+            .map_err(|_| Error::Autograd(xynoos_autograd::AutogradError::AllocationFailed))?;
+        loss.resize(length, 0_u8);
+        *loss.last_mut().ok_or(Error::InvalidBatchShape)? = 1;
+
+        let evaluation = self.evaluate(ReferenceBatch {
+            shape: [1, length],
+            input,
+            target: &target,
+            valid: None,
+            loss: Some(&loss),
+        })?;
+        Ok(ForwardOutput(evaluation))
     }
 
     /// Evaluate exactly the authorized candidate at B=1 and T=32.
@@ -365,6 +432,20 @@ fn spec_at(config: Config, entries: usize, index: usize) -> ParameterSpec {
 /// A complete reference forward pass. Dropping it releases its tape charges.
 #[derive(Debug)]
 pub struct Evaluation<'a>(ReferenceTransformerEvaluation<'a>);
+
+/// Native inference view exposing logits and forward accounting only.
+#[derive(Debug)]
+pub struct ForwardOutput<'a>(Evaluation<'a>);
+
+impl ForwardOutput<'_> {
+    pub fn logits(&self) -> &Tensor {
+        self.0.logits()
+    }
+
+    pub fn metrics(&self) -> Result<TapeMetrics, Error> {
+        self.0.metrics()
+    }
+}
 
 #[derive(Debug)]
 // Keep the forward tape inline: boxing adds an untracked owned allocation to

@@ -43,6 +43,7 @@ jobs:
           required=(
             README.md LICENSE CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md CHANGELOG.md .editorconfig .gitignore
             docs/ARCHITECTURE.md docs/ROADMAP.md docs/RESEARCH.md docs/DEVELOPMENT.md docs/COMPUTE_POLICY.md docs/DATASET_POLICY.md docs/EVALUATION.md
+            docs/design/TASK-006-R-NATIVE-RUNTIME.md
             docs/reports/TASK-006-D1-SCIENTIFIC-EVALUATION.md docs/reports/TASK-006-D1-TEST-EVIDENCE.md docs/reports/TASK-006-D1-SPLIT-LEAKAGE-AUDIT.md
             docs/reports/TASK-006-D1-OBJECTIVE-A-V2-DATASET.md docs/reports/TASK-006-D1-OBJECTIVE-A-V3-DATASET.md
             docs/reports/TASK-006-D2-CHECKPOINT-PERSISTENCE.md docs/reports/TASK-006-D2-TEST-EVIDENCE.md docs/reports/TASK-006-D3-COMPUTE-READINESS.md docs/reports/TASK-006-E-FIRST-TRAINING-READINESS.md
@@ -219,8 +220,8 @@ jobs:
         run: |
           for profile in debug release; do
             total=$(awk '/^test result: ok[.] / { count += $4 } END { print count }' "$RUNNER_TEMP/$profile-tests.txt")
-          test "$total" -eq 194
-          printf '%s matches 138 preserved checks, 12 prior TASK 006-R checks, 15 R2 checks, 5 C3 audit checks, 17 D1 evaluation/corpus checks, 2 D2 privacy checks, 2 TASK 006-H2 independent checkpoint checks, 1 TASK 006-H3 runtime-overrun reproduction check and 2 TASK 006-F runtime checks\n' "$profile"
+          test "$total" -eq 199
+          printf '%s matches 138 preserved checks, 12 prior TASK 006-R checks, 15 R2 checks, 5 C3 audit checks, 17 D1 evaluation/corpus checks, 2 D2 privacy checks, 2 TASK 006-H2 independent checkpoint checks, 1 TASK 006-H3 runtime-overrun reproduction check, 2 TASK 006-F runtime checks, 3 TASK 007 inference tests, 1 generation argument test and 1 zero-update generation CLI control\n' "$profile"
           done
 
       - name: Measure isolated Transformer reference passes
