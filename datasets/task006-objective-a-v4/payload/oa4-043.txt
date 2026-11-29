@@ -1,1 +1,1 @@
-parity2(18) case u:even
+parity(173) id $=odd

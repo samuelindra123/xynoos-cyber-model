@@ -1,1 +1,1 @@
-parity2[82] case x->even
+parity(42) id +=even

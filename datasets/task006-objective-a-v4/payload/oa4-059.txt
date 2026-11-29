@@ -1,1 +1,1 @@
-parity2 n=92 case 0=>even
+P=parity2(243) case .=odd

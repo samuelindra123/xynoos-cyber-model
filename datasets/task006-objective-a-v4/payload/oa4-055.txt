@@ -1,1 +1,1 @@
-P=parity2(26) case a:even
+P=parity2(27) case c=odd

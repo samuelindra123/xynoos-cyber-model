@@ -1,1 +1,1 @@
-parity2(107) case M=odd
+parity2:214 case f=even

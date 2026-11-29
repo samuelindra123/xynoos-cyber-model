@@ -1,1 +1,1 @@
-parity2 n=135 case 6=>odd
+parity2 n=134 case t=even

@@ -1,1 +1,1 @@
-parity2(7) case 8:odd
+parity-case[82] id g=even

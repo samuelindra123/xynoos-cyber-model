@@ -1,1 +1,1 @@
-parity2 n=134 case 4=>even
+P=parity2(91) case 6=odd

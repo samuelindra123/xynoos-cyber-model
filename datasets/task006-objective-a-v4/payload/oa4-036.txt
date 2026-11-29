@@ -1,1 +1,1 @@
-parity2[35] case p=odd
+parity2[100] case u=even

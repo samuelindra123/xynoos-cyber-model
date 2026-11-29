@@ -1,31 +1,33 @@
 # TASK 006-D1 — Objective A v4 Dataset Audit
 
-**State:** Synthetic parity dataset candidate prepared; independent review, human quality review, and experiment admission remain pending.
+**State:** Remediated synthetic parity dataset candidate; independent review of this revision, human quality review, resource qualification, and experiment admission remain pending.
 
 ## Dataset identity
 
-- Dataset ID: `163ea2b964cf8624b392639e5afa7de53532eefd6420d2d84e5d85df6fb1307b`
-- Manifest SHA-256: `de5cc988439cca5889cb26df53f56f7f77fc07f6d327308b53eff894961b6e16`
-- Tokenizer artifact SHA-256: `5c40bba8717ed999d5f261ceba11422c54c6f482384591c54054d045a0fae82f`
-- Tokenizer fit record SHA-256: `f04b80eef16ea9c7fd8b5521f4bb9d61032bf0767eae63aa359c44a3c1e61026`
-- Independent audit fixture SHA-256: `1884d51ba10506d60394fdd3b421d9e8463a2038b6dfcc15a8fe89edbae963a2`
+- Dataset ID: `3ea3b9c344aa16d72098cf0a183417f09f91aaf49d2ec830dbaf5b323033486b`
+- Manifest SHA-256: `684b71b41a543b0dd45eae3f87953f39a20982b408aff240d1cdf64d9d36f5e5`
+- Tokenizer artifact SHA-256: `654f446377862d9dd003c8551be24dc51c77641077229c072737d7426090da92`
+- Tokenizer fit record SHA-256: `c03d6d78a56aca068a34a424bbb130e5ae18e61b70c59342c0811b1386d83221`
+- Independent audit fixture SHA-256: `610f0f9b4013f73737ef964857b5717214236e073cf5415fbf49e3ff4347c8a4`
 
 ## Construction and checks
 
-V4 narrows the first learning question to one rule: classify an integer from 0 through 255 as `even` or `odd`. The 64 selected rows are split into 40 training, 12 validation, and 12 public test examples. Every split is balanced 50/50 by answer. Training uses four exclusive prompt templates, with five examples per answer in each template. Validation and test each use two other templates, with three examples per answer in each template. Input values and prompt templates do not cross splits.
+V4 tests one rule: classify an integer from 0 through 255 as `even` or `odd`. Its 64 project-authored examples split into 40 training, 12 validation, and 12 public test rows. Each split is balanced 50/50 by answer. Every template is also balanced: five examples of each class for each of four training templates, and three examples of each class for each held-out template. Templates are exclusive to their assigned split, while every template uses the same `=` completion delimiter.
 
-Input groups are assigned by the versioned SHA-256 group split and selected in stable group-hash order. The generator is deterministic. A separate standard-library audit recomputes provenance, payload and manifest hashes, unique semantic input groups, exact prompt text and parity answers, split assignments, template reservations, class balance, duplicate diagnostics, tokenizer fitting, BPE spans, and the expected audit fixture. It found zero cross-split exact duplicates, zero input overlap, and zero pairs at or above the 0.82 character-trigram threshold; the maximum measured Jaccard score was 0.592593.
+The deterministic generator selects unique semantic input groups by a versioned SHA-256 split and assigns examples across templates in round-robin order. Every prefix keeps template counts within one row and keeps each template's answer counts within one. The first 24 training rows contain six examples from each training template, so an early capped run cannot see only a subset of the training syntax.
 
-Each example includes a deterministic one-character case tag assigned by input-group hash order. The tag is unique in the 64-row corpus and is not derived from the parity label. It makes the answer delimiter boundary-safe: all 64 generation prompts end at a BPE token boundary, and independently tokenizing each prompt produces the same tokens as the full-sequence prefix. The completion starts with the template delimiter followed by the class label, such as `=even`. This allows an inference prompt to end before the delimiter without duplicating tokenizer bytes.
+Each row has one unique printable case tag. Tag categories (lowercase letter, digit, or punctuation) are assigned with domain-separated hashes and equal category quotas for even and odd examples within every template. The audit independently reconstructs the assignment, checks raw and case-folded uniqueness, and verifies category counts. A tag's category therefore does not identify the answer; unique tag values do not repeat across examples. The tags also keep all 64 generation prompts at verified BPE token boundaries, with identical standalone and full-sequence-prefix encodings.
 
-The tokenizer contains 292 entries (260 byte and special-token entries plus 32 BPE merges). The audit independently recomputes the merges from the 40 training records and verifies zero held-out rows in tokenizer fitting. Payloads encode to 5–12 BPE tokens. The Rust stream test checks manifest and tokenizer identity, deterministic `B=1, T=16` streams, one padded window per record, and 274/111/142 supervised target positions for train/validation/test.
+The separate standard-library audit recomputes provenance, hashes, split assignment, task answers and prompt text, class and tag-category balance, prefix ordering, duplicate diagnostics, tokenizer fitting, BPE spans, and the expected fixture. It found no cross-split exact duplicates, semantic input overlap, or pairs at or above the 0.82 character-trigram threshold; the maximum measured similarity was 0.551724. The tokenizer has 292 entries, including 32 BPE merges fitted only on the 40 training records.
 
-The class label itself starts inside a BPE token for 40 training and validation rows because the delimiter and label can merge. Therefore strict answer-only loss is not currently supported. The planned primary metric remains full-sequence token-weighted validation cross-entropy; generated class accuracy may be reported separately using the verified generation prompts. Do not describe answer-bearing loss as strict label-only loss.
+Payloads encode to 5–18 BPE tokens. The runtime adds BOS and EOS and emits one padded `B=1, T=32` sample per document. Full-stream supervised target counts are 274 training, 197 validation, and 114 test positions. The Objective A data test verifies train-only tokenizer identity, EOS placement, padding and loss masks, zero dropped tails, all rows yielded, and exact deterministic batch replay. A second test exercises the production CLI stream configuration on the v4 train and validation splits without constructing a trainer or performing an optimizer update; it confirms 40 and 12 nonempty batches respectively.
+
+The label text begins inside a BPE token in all 64 rows because the delimiter and label may merge. Strict answer-only loss is therefore unavailable. The predeclared primary metric remains full-sequence, token-weighted validation cross-entropy. Generated class accuracy may be reported separately using the verified generation prompts; it must not be described as answer-only training loss.
 
 ## Limits and disposition
 
-This is an AI-authored synthetic software control with one task family, one project source, and small held-out splits. The public test is in Git, is not a hidden holdout, and has not been used for model selection. Dataset construction and automated auditing are not model evaluation. The independent implementation review and a human quality review have not yet occurred.
+This is an AI-authored synthetic software control with one task family, one source, and small held-out splits. The public test is visible in Git, has not been used for model selection, and is not a hidden holdout. The audit and engineering review are automated; no human quality review has occurred.
 
-The data can support a narrow controlled parity-learning experiment after the remaining scientific, resource, persistence, provider, engine-acceptance, and run-authorization gates pass. It cannot establish statistical generalization, broad reasoning, cybersecurity knowledge, or production capability. The v3 data remains unchanged as a historical software control and is not admitted for rule-learning evaluation due its semantic progression split defect and previously observed public test.
+The dataset supports preparation of a narrow controlled parity-learning experiment after the remaining scientific, resource, persistence, provider, engine acceptance, and run authorization gates pass. It cannot establish statistical generalization, broad reasoning, cybersecurity knowledge, or production capability. V3 remains a historical software control and is not admitted for rule-learning evaluation because of its semantic progression split defect and previously observed public test.
 
-No model baseline, optimizer update, experiment dispatch, or trained artifact was produced by this dataset preparation. The next eligible action is separate review of this exact candidate, followed by a frozen experiment protocol and unchanged-weight validation baseline. Training remains gated on engine owner acceptance and explicit run-specific authorization.
+No baseline evaluation, optimizer update, experiment dispatch, or trained artifact was produced during this dataset remediation. The next data action is an independent review of this exact revision, followed by the frozen experiment protocol and unchanged-weight validation baseline.

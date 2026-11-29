@@ -229,8 +229,8 @@ jobs:
         run: |
           for profile in debug release; do
             total=$(awk '/^test result: ok[.] / { count += $4 } END { print count }' "$RUNNER_TEMP/$profile-tests.txt")
-          test "$total" -eq 206
-          printf '%s matches 138 preserved checks, 12 prior TASK 006-R checks, 15 R2 checks, 5 C3 audit checks, 17 D1 evaluation/corpus checks, 2 D2 privacy checks, 2 TASK 006-H2 independent checkpoint checks, 1 TASK 006-H3 runtime-overrun reproduction check, 2 TASK 006-F runtime checks, 4 TASK 007 inference tests, 2 inference CLI admission tests, 4 CLI deadline/lock/help/startup-report regressions, 1 zero-update generation CLI control and 1 Objective A v4 data/stream identity check\n' "$profile"
+          test "$total" -eq 207
+          printf '%s matches 138 preserved checks, 12 prior TASK 006-R checks, 15 R2 checks, 5 C3 audit checks, 17 D1 evaluation/corpus checks, 2 D2 privacy checks, 2 TASK 006-H2 independent checkpoint checks, 1 TASK 006-H3 runtime-overrun reproduction check, 2 TASK 006-F runtime checks, 4 TASK 007 inference tests, 2 inference CLI admission tests, 4 CLI deadline/lock/help/startup-report regressions, 1 zero-update generation CLI control, 1 Objective A v4 data/stream identity check, and 1 Objective A v4 production CLI stream check\n' "$profile"
           done
 
       - name: Measure isolated Transformer reference passes

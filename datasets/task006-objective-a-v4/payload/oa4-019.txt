@@ -1,1 +1,1 @@
-parity2:136 case R=even
+parity2 156 case (=even

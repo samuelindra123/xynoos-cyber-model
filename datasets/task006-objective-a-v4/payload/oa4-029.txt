@@ -1,1 +1,1 @@
-parity2 96 case j=even
+parity2(77) case q=odd

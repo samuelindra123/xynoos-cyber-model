@@ -1,1 +1,1 @@
-parity2:148 case L=even
+parity2 242 case }=even

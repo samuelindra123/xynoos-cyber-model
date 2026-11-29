@@ -1,1 +1,1 @@
-parity2[103] case !->odd
+parity-case[103] id ?=odd

@@ -1,1 +1,1 @@
-P=parity2(27) case E:odd
+parity2 n=92 case !=even

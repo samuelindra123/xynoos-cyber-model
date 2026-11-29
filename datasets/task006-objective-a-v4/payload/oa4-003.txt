@@ -1,1 +1,1 @@
-parity2(122) case B=even
+parity2 116 case 8=even

@@ -1,1 +1,1 @@
-parity2[24] case k=even
+parity2 75 case 4=odd

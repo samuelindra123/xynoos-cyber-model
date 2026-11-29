@@ -1,1 +1,1 @@
-parity2[176] case z->even
+parity(7) id o=odd

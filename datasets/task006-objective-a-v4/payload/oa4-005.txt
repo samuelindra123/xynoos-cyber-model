@@ -1,1 +1,1 @@
-parity2(174) case D=even
+parity2(219) case @=odd

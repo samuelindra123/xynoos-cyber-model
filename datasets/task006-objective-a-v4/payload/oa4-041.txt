@@ -1,1 +1,1 @@
-parity2(118) case i:even
+parity(118) id z=even

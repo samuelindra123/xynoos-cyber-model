@@ -1,43 +1,43 @@
 {
-  "all_answers_within_first_16_target_positions": true,
+  "all_answers_within_first_32_target_positions": true,
   "answer_bearing_supervised_targets_by_split": {
-    "test": 24,
+    "test": 12,
     "train": 40,
-    "validation": 24
+    "validation": 12
   },
   "answer_bearing_target_positions": {
     "oa4-001": [
       5
     ],
     "oa4-002": [
-      6
+      5
     ],
     "oa4-003": [
-      5
+      4
     ],
     "oa4-004": [
-      5
+      4
     ],
     "oa4-005": [
-      5
+      6
     ],
     "oa4-006": [
       5
     ],
     "oa4-007": [
-      5
+      4
     ],
     "oa4-008": [
       5
     ],
     "oa4-009": [
-      6
+      5
     ],
     "oa4-010": [
       5
     ],
     "oa4-011": [
-      5
+      6
     ],
     "oa4-012": [
       5
@@ -64,22 +64,22 @@
       4
     ],
     "oa4-020": [
-      4
+      5
     ],
     "oa4-021": [
-      4
+      5
     ],
     "oa4-022": [
       4
     ],
     "oa4-023": [
-      6
+      5
     ],
     "oa4-024": [
       5
     ],
     "oa4-025": [
-      4
+      5
     ],
     "oa4-026": [
       5
@@ -91,25 +91,25 @@
       5
     ],
     "oa4-029": [
-      4
+      5
     ],
     "oa4-030": [
       5
     ],
     "oa4-031": [
-      4
+      5
     ],
     "oa4-032": [
       5
     ],
     "oa4-033": [
-      5
+      6
     ],
     "oa4-034": [
       4
     ],
     "oa4-035": [
-      5
+      4
     ],
     "oa4-036": [
       5
@@ -118,7 +118,7 @@
       5
     ],
     "oa4-038": [
-      5
+      4
     ],
     "oa4-039": [
       5
@@ -127,103 +127,79 @@
       5
     ],
     "oa4-041": [
-      6,
-      7
+      13
     ],
     "oa4-042": [
-      6,
-      7
+      15
     ],
     "oa4-043": [
-      5,
-      6
+      13
     ],
     "oa4-044": [
-      6,
-      7
+      17
     ],
     "oa4-045": [
-      6,
-      7
+      12
     ],
     "oa4-046": [
-      5,
-      6
+      16
     ],
     "oa4-047": [
-      6,
-      7
+      13
     ],
     "oa4-048": [
-      7,
-      8
+      17
     ],
     "oa4-049": [
-      7,
-      8
+      12
     ],
     "oa4-050": [
-      7,
-      8
+      17
     ],
     "oa4-051": [
-      7,
-      8
+      11
     ],
     "oa4-052": [
-      7,
-      8
+      17
     ],
     "oa4-053": [
-      8,
-      9
+      7
     ],
     "oa4-054": [
-      8,
-      9
+      7
     ],
     "oa4-055": [
-      8,
       9
     ],
     "oa4-056": [
-      9,
-      10
+      6
     ],
     "oa4-057": [
-      8,
-      9
+      7
     ],
     "oa4-058": [
-      8,
-      9
+      8
     ],
     "oa4-059": [
-      9,
-      10
+      8
     ],
     "oa4-060": [
-      8,
-      9
+      8
     ],
     "oa4-061": [
-      10,
-      11
+      7
     ],
     "oa4-062": [
-      10,
-      11
+      8
     ],
     "oa4-063": [
-      10,
-      11
+      7
     ],
     "oa4-064": [
-      10,
-      11
+      8
     ]
   },
-  "answer_bpe_position_max": 12,
+  "answer_bpe_position_max": 18,
   "answer_classes_by_split_and_family": {
     "test": {
       "parity": {
@@ -291,10 +267,10 @@
     }
   },
   "answer_end_bpe_boundary_aligned_count": 64,
-  "answer_end_bpe_position_max": 12,
+  "answer_end_bpe_position_max": 18,
   "answer_only_boundary_ready": false,
-  "answer_prompt_bpe_position_max": 10,
-  "answer_start_bpe_boundary_aligned_count": 24,
+  "answer_prompt_bpe_position_max": 18,
+  "answer_start_bpe_boundary_aligned_count": 0,
   "answer_start_bpe_boundary_unaligned_document_ids": [
     "oa4-001",
     "oa4-002",
@@ -335,12 +311,37 @@
     "oa4-037",
     "oa4-038",
     "oa4-039",
-    "oa4-040"
+    "oa4-040",
+    "oa4-041",
+    "oa4-042",
+    "oa4-043",
+    "oa4-044",
+    "oa4-045",
+    "oa4-046",
+    "oa4-047",
+    "oa4-048",
+    "oa4-049",
+    "oa4-050",
+    "oa4-051",
+    "oa4-052",
+    "oa4-053",
+    "oa4-054",
+    "oa4-055",
+    "oa4-056",
+    "oa4-057",
+    "oa4-058",
+    "oa4-059",
+    "oa4-060",
+    "oa4-061",
+    "oa4-062",
+    "oa4-063",
+    "oa4-064"
   ],
   "answers_appear_once_after_their_inputs": true,
   "assessment": "authored-synthetic-parity-control-only",
-  "bpe_payload_token_count_max": 12,
+  "bpe_payload_token_count_max": 18,
   "bpe_payload_token_count_min": 5,
+  "completion_delimiter_uniform_across_splits": "=",
   "controlled_rule": "even if integer modulo 2 is 0; otherwise odd",
   "cross_split_near_duplicate_pair_classes": {
     "cross_family": 0,
@@ -349,12 +350,17 @@
   },
   "cross_split_near_duplicate_pair_count": 0,
   "cross_split_near_duplicate_pairs": [],
-  "dataset_id": "163ea2b964cf8624b392639e5afa7de53532eefd6420d2d84e5d85df6fb1307b",
-  "document_registry_sha256": "38d35c53ad45030917d26eb8889d3fd1d654bf8b89f520b0b11e66e062a383fb",
+  "dataset_id": "3ea3b9c344aa16d72098cf0a183417f09f91aaf49d2ec830dbaf5b323033486b",
+  "document_registry_sha256": "b047aa85b6e5bc0ecbb12ed5805ead15c072325b5db1665c124c89c4e1b71630",
   "exact_task_prompt_rules_verified": true,
-  "family_prefix_balanced_order": true,
+  "first_24_train_template_counts": {
+    "0": 6,
+    "1": 6,
+    "2": 6,
+    "3": 6
+  },
   "generation_prompt_boundary_aligned_count": 64,
-  "generation_prompt_bpe_position_max": 8,
+  "generation_prompt_bpe_position_max": 17,
   "generation_prompt_bpe_position_min": 4,
   "generation_prompt_is_token_boundary_safe": true,
   "heldout_input_combination_overlap": {
@@ -364,17 +370,17 @@
   },
   "human_quality_review": "not-performed",
   "limitations": [
-    "One synthetic parity task tests label prediction across split-exclusive prompt templates, not broad reasoning or cybersecurity competence.",
+    "One synthetic parity task tests label prediction across split-exclusive prompt templates with a shared completion delimiter, not broad reasoning or cybersecurity competence.",
     "The corpus contains 40 training and 12 examples in each held-out split; estimates are descriptive and are not powered generalization claims.",
     "The test split is in the public repository and is not secret; runtime access logging does not prevent a human from reading it.",
     "No cross-split pair exceeds the fixed 0.82 character-trigram similarity threshold; semantic similarity can still escape this surface metric.",
     "Character-trigram similarity misses semantic leakage; the task index is needed to detect input-combination overlap.",
     "The tokenizer is fit only on the train split, but shared task vocabulary across splits is intentional and does not imply independent lexical domains.",
-    "40 answer starts fall inside a BPE token; answer-bearing loss includes the intersecting token and is not strict answer-only loss for those rows.",
+    "64 answer starts fall inside a BPE token; answer-bearing loss includes the intersecting token and is not strict answer-only loss for those rows.",
     "This is AI-authored project synthetic data with an independent automated audit; a human quality review remains required before experiment admission."
   ],
-  "manifest_sha256": "de5cc988439cca5889cb26df53f56f7f77fc07f6d327308b53eff894961b6e16",
-  "max_cross_split_character_trigram_jaccard": 0.592593,
+  "manifest_sha256": "684b71b41a543b0dd45eae3f87953f39a20982b408aff240d1cdf64d9d36f5e5",
+  "max_cross_split_character_trigram_jaccard": 0.551724,
   "near_duplicate_threshold": 0.82,
   "normalized_exact_cross_split_duplicates": [],
   "public_test_used_for_model_selection": false,
@@ -386,11 +392,116 @@
   },
   "schema_version": 1,
   "semantic_input_groups_unique_across_splits": true,
-  "source_registry_sha256": "9bcab91ecfc201e2e607c725ea9a04d8e214233a15b24780129bab930906b4c4",
+  "source_registry_sha256": "d82c46a45745f427a48384f699e9df072e7b2ff8802bd99daa05c76a93035cc2",
   "supervised_targets_by_split": {
-    "test": 142,
+    "test": 114,
     "train": 274,
-    "validation": 111
+    "validation": 197
+  },
+  "tag_categories_balanced_by_template_and_answer": true,
+  "tag_categories_by_template_and_class": {
+    "test": {
+      "6": {
+        "even": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        }
+      },
+      "7": {
+        "even": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        }
+      }
+    },
+    "train": {
+      "0": {
+        "even": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        }
+      },
+      "1": {
+        "even": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        }
+      },
+      "2": {
+        "even": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        }
+      },
+      "3": {
+        "even": {
+          "digit": 0,
+          "letter": 3,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 0,
+          "letter": 3,
+          "punctuation": 2
+        }
+      }
+    },
+    "validation": {
+      "4": {
+        "even": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        }
+      },
+      "5": {
+        "even": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        }
+      }
+    }
   },
   "task_examples_by_split_and_family": {
     "test": {
@@ -403,12 +514,13 @@
       "parity": 12
     }
   },
-  "task_index_sha256": "8f34f9a918f29c8e09c28024139fb02934bd13abf1e0be1c8a61c4e144816c5d",
+  "task_index_sha256": "a6745a77711e1ccb09eb0b90d7d75fcf8a9c88daae29ec44f22427bf9f592712",
   "template_overlap_between_splits": {
     "train_vs_test/parity": [],
     "train_vs_validation/parity": [],
     "validation_vs_test/parity": []
   },
+  "template_prefix_balanced_order": true,
   "templates_by_split_and_family": {
     "test": {
       "parity": [
@@ -431,14 +543,14 @@
       ]
     }
   },
-  "tokenizer_artifact_sha256": "5c40bba8717ed999d5f261ceba11422c54c6f482384591c54054d045a0fae82f",
+  "tokenizer_artifact_sha256": "654f446377862d9dd003c8551be24dc51c77641077229c072737d7426090da92",
   "tokenizer_fit": {
     "artifact_recomputed_by_separate_standard_library_audit": true,
     "fit_records": 40,
     "fit_split": "train",
     "heldout_rows_used_in_fit": 0,
-    "train_manifest_sha256_recomputed": "72f04edf907866a74e1b5f438dc3dcd2df6005e28114521662e35df4af26164c"
+    "train_manifest_sha256_recomputed": "09cddcdd62c3fe176b7fa033415b90a03fb9590ee92ce5390264713005edce39"
   },
-  "tokenizer_fit_record_sha256": "f04b80eef16ea9c7fd8b5521f4bb9d61032bf0767eae63aa359c44a3c1e61026",
-  "unique_neutral_case_tags": true
+  "tokenizer_fit_record_sha256": "c03d6d78a56aca068a34a424bbb130e5ae18e61b70c59342c0811b1386d83221",
+  "unique_neutral_casefold_tags": true
 }

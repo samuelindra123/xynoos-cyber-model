@@ -1,1 +1,1 @@
-parity2:164 case P=even
+parity2 109 case a=odd

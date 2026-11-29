@@ -1,1 +1,1 @@
-parity2 109 case b=odd
+parity2[35] case h=odd

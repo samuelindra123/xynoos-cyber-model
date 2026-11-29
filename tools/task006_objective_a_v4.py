@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import string
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,11 @@ TEMPLATE_SPLITS = {
     "validation": (4, 5),
     "test": (6, 7),
 }
-TAG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789~!"
+TAG_POOLS = {
+    "letter": tuple(string.ascii_lowercase),
+    "digit": tuple(string.digits),
+    "punctuation": tuple(char for char in string.punctuation if char not in "=:->"),
+}
 
 TEMPLATES = {
     "parity": (
@@ -25,10 +30,10 @@ TEMPLATES = {
         "parity2:{n} case {tag}={label}",
         "parity2 {n} case {tag}={label}",
         "parity2[{n}] case {tag}={label}",
-        "parity2({n}) case {tag}:{label}",
-        "parity2[{n}] case {tag}->{label}",
-        "P=parity2({n}) case {tag}:{label}",
-        "parity2 n={n} case {tag}=>{label}",
+        "parity({n}) id {tag}={label}",
+        "parity-case[{n}] id {tag}={label}",
+        "P=parity2({n}) case {tag}={label}",
+        "parity2 n={n} case {tag}={label}",
     ),
 }
 
@@ -112,7 +117,7 @@ def select_examples():
             for index in range(required % len(template_ids)):
                 template_counts[index] += 1
             selected_inputs = set()
-            rows = []
+            rows_by_template = []
             for template_index, slots in zip(template_ids, template_counts):
                 if slots % len(target_order):
                     raise ValueError(f"template slots cannot balance every {family} label in {split}")
@@ -135,30 +140,94 @@ def select_examples():
                 ]
                 if len(chosen) != slots:
                     raise ValueError(f"insufficient unique inputs for {family}/{split}/{template_index}")
+                template_rows = []
                 for inputs, target in chosen:
-                    selection_order = len(rows)
-                    rows.append(
+                    template_rows.append(
                         {
                             "split": split,
                             "family": family,
                             "inputs": inputs,
                             "target": target,
                             "template_index": template_index,
-                            "selection_order": selection_order,
                             "duplicate_group_id": input_group_id(family, inputs),
                         }
                     )
+                rows_by_template.append(template_rows)
+            rows = [
+                template_rows[offset]
+                for offset in range(max(map(len, rows_by_template)))
+                for template_rows in rows_by_template
+                if offset < len(template_rows)
+            ]
+            for selection_order, row in enumerate(rows):
+                row["selection_order"] = selection_order
             if len(rows) != required or len({row["target"] for row in rows}) != 2:
                 raise ValueError(f"insufficient target/split diversity in {split}/{family}")
             selected.extend(rows)
 
-    if len(selected) > len(TAG_ALPHABET):
-        raise ValueError("the deterministic row tag alphabet is too small")
-    tag_rows = sorted(selected, key=lambda row: row["duplicate_group_id"])
-    tag_by_group = {
-        row["duplicate_group_id"]: TAG_ALPHABET[index]
-        for index, row in enumerate(tag_rows)
-    }
+    category_assignments = {}
+    for split, template_index, target in sorted(
+        {(row["split"], row["template_index"], row["target"]) for row in selected}
+    ):
+        if split == "train" and template_index == 3:
+            quotas = {"letter": 3, "digit": 0, "punctuation": 2}
+        elif split == "train":
+            quotas = {"letter": 2, "digit": 1, "punctuation": 2}
+        elif template_index in {4, 6}:
+            quotas = {"letter": 1, "digit": 1, "punctuation": 1}
+        else:
+            quotas = {"letter": 1, "digit": 0, "punctuation": 2}
+        group_rows = [
+            row for row in selected
+            if (row["split"], row["template_index"], row["target"])
+            == (split, template_index, target)
+        ]
+        ranked = sorted(
+            group_rows,
+            key=lambda row: (
+                hashlib.sha256(
+                    b"XYNOOS-TASK-TAG-CATEGORY-V1\0"
+                    + bytes.fromhex(row["duplicate_group_id"])
+                ).digest(),
+                row["duplicate_group_id"],
+            ),
+        )
+        if sum(quotas.values()) != len(ranked):
+            raise ValueError("tag category quotas do not match the template class size")
+        cursor = 0
+        for category in ("letter", "digit", "punctuation"):
+            for row in ranked[cursor : cursor + quotas[category]]:
+                category_assignments[row["duplicate_group_id"]] = category
+            cursor += quotas[category]
+
+    tag_by_group = {}
+    for category, available_tags in TAG_POOLS.items():
+        category_rows = [
+            row for row in selected if category_assignments[row["duplicate_group_id"]] == category
+        ]
+        ranked_rows = sorted(
+            category_rows,
+            key=lambda row: (
+                hashlib.sha256(
+                    b"XYNOOS-TASK-TAG-PERMUTATION-V1\0"
+                    + bytes.fromhex(row["duplicate_group_id"])
+                ).digest(),
+                row["duplicate_group_id"],
+            ),
+        )
+        ranked_tags = sorted(
+            available_tags,
+            key=lambda tag: (
+                hashlib.sha256(b"XYNOOS-TASK-TAG-VALUE-V1\0" + tag.encode("ascii")).digest(),
+                tag,
+            ),
+        )
+        if len(ranked_rows) != len(ranked_tags):
+            raise ValueError(f"tag pool size does not match {category} assignment count")
+        tag_by_group.update(
+            (row["duplicate_group_id"], tag)
+            for row, tag in zip(ranked_rows, ranked_tags)
+        )
     for row in selected:
         tag = tag_by_group[row["duplicate_group_id"]]
         text, rendered_target = render_candidate(
@@ -307,12 +376,12 @@ def build():
         token_lengths[row["document_id"]] = len(tokens)
         answer_prefix_lengths[row["document_id"]] = answer_prefix
         prompt_prefix_lengths[row["document_id"]] = len(prompt_tokens)
-    if any(length < 1 or length > 15 for length in token_lengths.values()):
-        outliers = {key: value for key, value in token_lengths.items() if not 1 <= value <= 15}
-        raise ValueError(f"each task row must fit one padded 16-target window: {outliers}")
-    if any(length > 15 for length in answer_prefix_lengths.values()):
-        outliers = {key: value for key, value in answer_prefix_lengths.items() if value > 15}
-        raise ValueError(f"the task answer must occur in the first 16 target positions: {outliers}")
+    if any(length < 1 or length > 31 for length in token_lengths.values()):
+        outliers = {key: value for key, value in token_lengths.items() if not 1 <= value <= 31}
+        raise ValueError(f"each task row must fit one padded 32-target window: {outliers}")
+    if any(length > 32 for length in answer_prefix_lengths.values()):
+        outliers = {key: value for key, value in answer_prefix_lengths.items() if value > 32}
+        raise ValueError(f"the task answer must occur within the first 32 target positions: {outliers}")
     for task in task_index:
         task["payload_bpe_tokens"] = token_lengths[task["document_id"]]
         task["answer_prefix_bpe_tokens"] = answer_prefix_lengths[task["document_id"]]
@@ -324,7 +393,7 @@ def build():
         "dataset_manifest_sha256": sha(manifest_bytes),
         "tokenizer_artifact_sha256": sha(tokenizer_artifact),
         "tokenizer_fit_record_sha256": sha(fit_bytes),
-        "token_count_policy": "byte-bpe-v1 payload encoding must be 1-15 tokens; the runtime adds BOS/EOS and emits exactly one padded 16-target window; the generation prompt ends at a verified BPE boundary, and the answer ends within 16 target positions",
+        "token_count_policy": "byte-bpe-v1 payload encoding must be 1-31 tokens; the runtime adds BOS/EOS and emits exactly one padded 32-target window; the generation prompt ends at a verified BPE boundary, and the answer ends within 32 target positions",
         "examples": task_index,
     }
     index_bytes = canonical(index)

@@ -1,1 +1,1 @@
-parity2[255] case t=odd
+parity2[255] case `=odd

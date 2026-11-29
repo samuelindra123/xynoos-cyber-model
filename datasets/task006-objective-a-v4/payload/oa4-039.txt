@@ -1,1 +1,1 @@
-parity2[100] case r=even
+parity2 117 case ,=odd

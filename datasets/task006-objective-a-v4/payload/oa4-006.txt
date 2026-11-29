@@ -1,1 +1,1 @@
-parity2(99) case H=odd
+parity2:189 case *=odd

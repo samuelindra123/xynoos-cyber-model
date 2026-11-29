@@ -1,1 +1,1 @@
-parity2(188) case A=even
+parity2(188) case ^=even

@@ -1,1 +1,1 @@
-parity2 185 case c=odd
+parity2:234 case &=even

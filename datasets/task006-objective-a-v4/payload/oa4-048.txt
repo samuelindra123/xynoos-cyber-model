@@ -1,1 +1,1 @@
-parity2[225] case 9->odd
+parity-case[199] id p=odd

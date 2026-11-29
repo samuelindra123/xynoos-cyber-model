@@ -1,1 +1,1 @@
-parity2[246] case n=even
+parity2(107) case 7=odd

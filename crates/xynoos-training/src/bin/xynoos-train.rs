@@ -875,6 +875,23 @@ fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(is_lower_hex)
 }
 
+fn training_stream_config(tokenizer_limits: TokenizerLimits) -> StreamConfig {
+    StreamConfig {
+        batch: BatchConfig {
+            sequence_length: MODEL_T,
+            stride: MODEL_T,
+            batch_size: 1,
+            tail: Tail::Pad,
+            pad_final_batch: false,
+        },
+        boundaries: Boundaries {
+            bos: true,
+            eos: true,
+        },
+        tokenizer_limits,
+    }
+}
+
 fn prepare(config_path: &Path) -> CliResult<Prepared> {
     let config_path =
         canonicalize_non_symlink(config_path).map_err(|e| format!("config path: {e}"))?;
@@ -1134,23 +1151,10 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     if tokenizer_model.vocabulary_size() != 292 {
         return Err("tokenizer does not match the accepted 292-token model or memory cap".into());
     }
-    let stream = StreamConfig {
-        batch: BatchConfig {
-            sequence_length: MODEL_T,
-            stride: MODEL_T,
-            batch_size: 1,
-            tail: Tail::Drop,
-            pad_final_batch: false,
-        },
-        boundaries: Boundaries {
-            bos: true,
-            eos: true,
-        },
-        tokenizer_limits: TokenizerLimits {
-            buffer_bytes: stream_buffer,
-            ..TokenizerLimits::MAX
-        },
-    };
+    let stream = training_stream_config(TokenizerLimits {
+        buffer_bytes: stream_buffer,
+        ..TokenizerLimits::MAX
+    });
     let train_source = dataset
         .fitted_batches(Split::Train, &tokenizer, stream)
         .map_err(|error| format!("train stream admission: {error:?}"))?;
@@ -2222,6 +2226,47 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect()
+    }
+
+    #[test]
+    fn cli_training_stream_keeps_every_v4_row_at_batch_one_context_32() {
+        // Exercises the production CLI stream configuration without creating
+        // a Trainer or applying an optimizer update.
+        let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let dataset_root = repository.join("../../datasets/task006-objective-a-v4");
+        let dataset = ManifestValidator::open(&dataset_root, DatasetLimits::MAX).unwrap();
+        let fitted = dataset
+            .fit_bpe(Split::Train, 32, TokenizerLimits::MAX)
+            .unwrap();
+        let config = training_stream_config(TokenizerLimits::MAX);
+        assert_eq!(config.batch.sequence_length, 32);
+        assert_eq!(config.batch.stride, 32);
+        assert_eq!(config.batch.batch_size, 1);
+        assert!(matches!(config.batch.tail, Tail::Pad));
+
+        for (split, expected_batches) in [(Split::Train, 40), (Split::Validation, 12)] {
+            let mut source = dataset.fitted_batches(split, &fitted, config).unwrap();
+            let mut batches = 0;
+            let mut supervised_targets = 0;
+            while let Some(batch) = source.next_batch().unwrap() {
+                assert_eq!(batch.shape(), [1, MODEL_T]);
+                let valid = batch.valid_mask().unwrap();
+                let loss = batch.loss_mask().unwrap();
+                let valid_positions = valid.iter().map(|&value| usize::from(value)).sum::<usize>();
+                assert!(valid_positions > 0);
+                assert_eq!(loss, valid);
+                assert_eq!(
+                    batch.target()[valid_positions - 1],
+                    xynoos_tokenizer::SpecialToken::Eos.id()
+                );
+                supervised_targets += loss.iter().map(|&value| usize::from(value)).sum::<usize>();
+                batches += 1;
+            }
+            assert_eq!(batches, expected_batches);
+            assert!(supervised_targets > 0);
+            assert_eq!(source.stats().batches, expected_batches);
+            assert_eq!(source.stats().dropped_tails, 0);
+        }
     }
 
     #[test]

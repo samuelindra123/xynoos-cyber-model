@@ -1,1 +1,1 @@
-P=parity2(91) case y:odd
+parity2 n=198 case <=even

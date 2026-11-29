@@ -1,1 +1,1 @@
-parity2(60) case I=even
+parity2 113 case #=odd

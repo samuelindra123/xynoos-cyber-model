@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 from pathlib import Path
+import string
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "datasets/task006-objective-a-v4"
@@ -19,17 +20,21 @@ TEMPLATE_SPLITS = {
     "test": {6, 7},
 }
 SPLIT_SEED = "task006-objective-a-v4-parity-canonical-input-split-0"
-TAG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789~!"
+TAG_POOLS = {
+    "letter": tuple(string.ascii_lowercase),
+    "digit": tuple(string.digits),
+    "punctuation": tuple(char for char in string.punctuation if char not in "=:->"),
+}
 TEMPLATES = {
     "parity": (
         "parity2({n}) case {tag}={label}",
         "parity2:{n} case {tag}={label}",
         "parity2 {n} case {tag}={label}",
         "parity2[{n}] case {tag}={label}",
-        "parity2({n}) case {tag}:{label}",
-        "parity2[{n}] case {tag}->{label}",
-        "P=parity2({n}) case {tag}:{label}",
-        "parity2 n={n} case {tag}=>{label}",
+        "parity({n}) id {tag}={label}",
+        "parity-case[{n}] id {tag}={label}",
+        "P=parity2({n}) case {tag}={label}",
+        "parity2 n={n} case {tag}={label}",
     ),
 }
 
@@ -87,6 +92,76 @@ def assign_split(group_id, seed):
     if prefix * 100 < 90 * 2**64:
         return "validation"
     return "test"
+
+
+def tag_category_quotas(split, template_index):
+    if split == "train" and template_index == 3:
+        return {"letter": 3, "digit": 0, "punctuation": 2}
+    if split == "train":
+        return {"letter": 2, "digit": 1, "punctuation": 2}
+    if template_index in {4, 6}:
+        return {"letter": 1, "digit": 1, "punctuation": 1}
+    return {"letter": 1, "digit": 0, "punctuation": 2}
+
+
+def expected_tag_assignments(examples):
+    rows_by_class_template = {}
+    for task in examples:
+        group_id = input_group_id(task["family"], task["inputs"])
+        key = (task["split"], task["template_index"], task["target"])
+        rows_by_class_template.setdefault(key, []).append((group_id, task))
+
+    category_by_group = {}
+    for (split, template_index, _), rows in rows_by_class_template.items():
+        quotas = tag_category_quotas(split, template_index)
+        ranked = sorted(
+            rows,
+            key=lambda item: (
+                hashlib.sha256(
+                    b"XYNOOS-TASK-TAG-CATEGORY-V1\0" + bytes.fromhex(item[0])
+                ).digest(),
+                item[0],
+            ),
+        )
+        if sum(quotas.values()) != len(ranked):
+            raise ValueError("v4 tag category quota does not match its prompt class size")
+        cursor = 0
+        for category in ("letter", "digit", "punctuation"):
+            for group_id, _ in ranked[cursor : cursor + quotas[category]]:
+                category_by_group[group_id] = category
+            cursor += quotas[category]
+
+    tag_by_group = {}
+    for category, available_tags in TAG_POOLS.items():
+        ranked_rows = sorted(
+            (group_id for group_id, value in category_by_group.items() if value == category),
+            key=lambda group_id: (
+                hashlib.sha256(
+                    b"XYNOOS-TASK-TAG-PERMUTATION-V1\0" + bytes.fromhex(group_id)
+                ).digest(),
+                group_id,
+            ),
+        )
+        ranked_tags = sorted(
+            available_tags,
+            key=lambda tag: (
+                hashlib.sha256(
+                    b"XYNOOS-TASK-TAG-VALUE-V1\0" + tag.encode("ascii")
+                ).digest(),
+                tag,
+            ),
+        )
+        if len(ranked_rows) != len(ranked_tags):
+            raise ValueError(f"v4 {category} tag pool size does not match selected rows")
+        tag_by_group.update(zip(ranked_rows, ranked_tags))
+    return tag_by_group, category_by_group
+
+
+def tag_category(tag):
+    for category, tags in TAG_POOLS.items():
+        if tag in tags:
+            return category
+    return None
 
 
 def replace_pair(tokens, pair, new_id):
@@ -221,7 +296,10 @@ def build():
         raise ValueError("manifest digest mismatch")
     if manifest["record_count"] != len(documents):
         raise ValueError("record count mismatch")
-    if [row["document_id"] for row in documents] != sorted(row["document_id"] for row in documents):
+    document_ids = [row["document_id"] for row in documents]
+    if len(set(document_ids)) != len(document_ids):
+        raise ValueError("document registry contains duplicate IDs")
+    if document_ids != sorted(document_ids):
         raise ValueError("document registry order is not stable")
 
     source = sources[0]
@@ -231,10 +309,14 @@ def build():
     cross_near_duplicates = []
     near_duplicate_classes = Counter()
     all_pairs = []
-    families = {row["document_id"]: row for row in index["examples"]}
-    if len(families) != len(documents) or set(families) != {
-        row["document_id"] for row in documents
-    }:
+    examples = index.get("examples")
+    if not isinstance(examples, list) or len(examples) != len(documents):
+        raise ValueError("task index row count does not exactly match document records")
+    example_ids = [row.get("document_id") for row in examples]
+    if len(set(example_ids)) != len(example_ids):
+        raise ValueError("task index contains duplicate document IDs")
+    families = {row["document_id"]: row for row in examples}
+    if set(families) != set(document_ids):
         raise ValueError("task index does not exactly cover document records")
     group_ids = [
         input_group_id(families[row["document_id"]]["family"], families[row["document_id"]]["inputs"])
@@ -242,12 +324,16 @@ def build():
     ]
     if len(set(group_ids)) != len(group_ids):
         raise ValueError("v4 rows must use unique canonical task-input groups")
-    if len(group_ids) > len(TAG_ALPHABET):
-        raise ValueError("v4 tag alphabet does not cover every selected task input")
-    expected_tags = {
-        group_id: TAG_ALPHABET[index]
-        for index, group_id in enumerate(sorted(group_ids))
-    }
+    expected_tags, expected_tag_categories = expected_tag_assignments(examples)
+    if set(expected_tags) != set(group_ids):
+        raise ValueError("deterministic tag assignment does not exactly cover selected inputs")
+    observed_tags = [task.get("tag") for task in examples]
+    if any(not isinstance(tag, str) or len(tag) != 1 for tag in observed_tags):
+        raise ValueError("every v4 tag must be one printable character")
+    if len(set(observed_tags)) != len(observed_tags):
+        raise ValueError("v4 tags must be unique across task inputs")
+    if len({tag.casefold() for tag in observed_tags}) != len(observed_tags):
+        raise ValueError("v4 tags must be unique under case folding")
 
     for row in documents:
         path = DATASET / row["payload_path"]
@@ -260,15 +346,25 @@ def build():
         task = families[row["document_id"]]
         group_id = input_group_id(task["family"], task["inputs"])
         if task["family"] == "parity":
-            valid_inputs = set(task["inputs"]) == {"integer"} and 0 <= task["inputs"]["integer"] <= 255
+            inputs = task.get("inputs")
+            valid_inputs = (
+                isinstance(inputs, dict)
+                and set(inputs) == {"integer"}
+                and type(inputs["integer"]) is int
+                and 0 <= inputs["integer"] <= 255
+            )
         else:
             valid_inputs = False
         if not valid_inputs:
             raise ValueError(f"task input is outside the v4 domain: {row['document_id']}")
         if row["duplicate_group_id"] != group_id:
             raise ValueError(f"task input group digest mismatch: {row['document_id']}")
+        if task.get("split") != row["split"]:
+            raise ValueError(f"task index split differs from document registry: {row['document_id']}")
         if task.get("tag") != expected_tags[group_id]:
-            raise ValueError(f"task tag is not the deterministic nonsemantic input tag: {row['document_id']}")
+            raise ValueError(f"task tag differs from the deterministic category-balanced permutation: {row['document_id']}")
+        if tag_category(task["tag"]) != expected_tag_categories[group_id]:
+            raise ValueError(f"task tag category mismatch: {row['document_id']}")
         if assign_split(group_id, manifest["split_seed"]) != row["split"]:
             raise ValueError(f"group-hash split mismatch: {row['document_id']}")
         if task["template_index"] not in TEMPLATE_SPLITS[row["split"]]:
@@ -428,12 +524,12 @@ def build():
         if byte_offset != len(data) or not bearing_positions:
             raise ValueError(f"answer-bearing token span is incomplete: {row['document_id']}")
         answer_bearing_target_positions[row["document_id"]] = bearing_positions
-    if any(not 1 <= value <= 15 for value in token_counts.values()):
-        raise ValueError("a document does not fit exactly one padded 16-target window")
-    if any(value > 15 for value in answer_prefix_counts.values()):
-        raise ValueError("an answer falls outside the first supervised window")
-    if any(value > 15 for value in answer_end_boundary_positions.values()):
-        raise ValueError("an answer end falls outside the first 16 supervised targets")
+    if any(not 1 <= value <= 31 for value in token_counts.values()):
+        raise ValueError("a document does not fit exactly one padded 32-target window")
+    if any(value > 32 for value in answer_prefix_counts.values()):
+        raise ValueError("an answer falls outside the first 32 supervised targets")
+    if any(value > 32 for value in answer_end_boundary_positions.values()):
+        raise ValueError("an answer end falls outside the first 32 supervised targets")
 
     split_counts = Counter(row["split"] for row in documents)
     family_counts = Counter((row["split"], families[row["document_id"]]["family"]) for row in documents)
@@ -483,14 +579,61 @@ def build():
                     raise ValueError(f"one prompt template collapses to a single answer in {split}/{family}/{template_index}")
                 if classes != {"even", "odd"}:
                     raise ValueError(f"parity template does not contain both classes in {split}/{template_index}")
+                even_count = template_target_counts[(split, family, template_index, "even")]
+                odd_count = template_target_counts[(split, family, template_index, "odd")]
+                if even_count != odd_count:
+                    raise ValueError(
+                        f"answer classes are not balanced in {split}/{template_index}"
+                    )
+
+    category_counts = Counter(
+        (
+            task["split"],
+            task["template_index"],
+            task["target"],
+            tag_category(task["tag"]),
+        )
+        for task in examples
+    )
+    for split in SPLITS:
+        for template_index in TEMPLATE_SPLITS[split]:
+            quotas = tag_category_quotas(split, template_index)
+            for target in ("even", "odd"):
+                observed = {
+                    category: category_counts[(split, template_index, target, category)]
+                    for category in TAG_POOLS
+                }
+                if observed != quotas:
+                    raise ValueError(
+                        f"tag categories leak label information in {split}/{template_index}/{target}"
+                    )
 
     for split in SPLITS:
         ordered_rows = [row for row in documents if row["split"] == split]
-        prefix_counts = Counter()
+        template_ids = sorted(TEMPLATE_SPLITS[split])
+        prefix_template_counts = Counter({index: 0 for index in template_ids})
+        prefix_class_counts = {
+            index: Counter({"even": 0, "odd": 0}) for index in template_ids
+        }
         for row in ordered_rows:
-            prefix_counts[families[row["document_id"]]["family"]] += 1
-            if max(prefix_counts.values()) - min(prefix_counts.values()) > 1:
-                raise ValueError(f"family order is not prefix-balanced in {split}")
+            task = families[row["document_id"]]
+            template_index = task["template_index"]
+            prefix_template_counts[template_index] += 1
+            prefix_class_counts[template_index][task["target"]] += 1
+            if max(prefix_template_counts.values()) - min(prefix_template_counts.values()) > 1:
+                raise ValueError(f"template order is not prefix-balanced in {split}")
+            if any(
+                abs(counts["even"] - counts["odd"]) > 1
+                for counts in prefix_class_counts.values()
+            ):
+                raise ValueError(f"template answer order is not prefix-balanced in {split}")
+        if split == "train":
+            first_24_counts = Counter(
+                families[row["document_id"]]["template_index"]
+                for row in ordered_rows[:24]
+            )
+            if dict(first_24_counts) != {index: 6 for index in template_ids}:
+                raise ValueError("the first 24 training rows must cover all four templates evenly")
 
     templates_by_split_family = {
         (split, family): {
@@ -583,6 +726,19 @@ def build():
             }
             for split in SPLITS
         },
+        "tag_categories_by_template_and_class": {
+            split: {
+                str(template_index): {
+                    target: {
+                        category: category_counts[(split, template_index, target, category)]
+                        for category in TAG_POOLS
+                    }
+                    for target in ("even", "odd")
+                }
+                for template_index in sorted(TEMPLATE_SPLITS[split])
+            }
+            for split in SPLITS
+        },
         "supervised_targets_by_split": {
             split: sum(
                 token_counts[row["document_id"]] + 1
@@ -598,10 +754,13 @@ def build():
             }
             for split in SPLITS
         },
-        "family_prefix_balanced_order": True,
+        "template_prefix_balanced_order": True,
+        "first_24_train_template_counts": {str(index): 6 for index in sorted(TEMPLATE_SPLITS["train"])},
         "exact_task_prompt_rules_verified": True,
         "semantic_input_groups_unique_across_splits": True,
-        "unique_neutral_case_tags": True,
+        "unique_neutral_casefold_tags": True,
+        "tag_categories_balanced_by_template_and_answer": True,
+        "completion_delimiter_uniform_across_splits": "=",
         "generation_prompt_is_token_boundary_safe": True,
         "controlled_rule": "even if integer modulo 2 is 0; otherwise odd",
         "template_overlap_between_splits": {
@@ -655,12 +814,12 @@ def build():
         },
         "answer_only_boundary_ready": not answer_start_unaligned_rows,
         "answers_appear_once_after_their_inputs": True,
-        "all_answers_within_first_16_target_positions": True,
+        "all_answers_within_first_32_target_positions": True,
         "assessment": "authored-synthetic-parity-control-only",
         "human_quality_review": "not-performed",
         "public_test_used_for_model_selection": False,
         "limitations": [
-            "One synthetic parity task tests label prediction across split-exclusive prompt templates, not broad reasoning or cybersecurity competence.",
+            "One synthetic parity task tests label prediction across split-exclusive prompt templates with a shared completion delimiter, not broad reasoning or cybersecurity competence.",
             "The corpus contains 40 training and 12 examples in each held-out split; estimates are descriptive and are not powered generalization claims.",
             "The test split is in the public repository and is not secret; runtime access logging does not prevent a human from reading it.",
             f"No cross-split pair exceeds the fixed {THRESHOLD:.2f} character-trigram similarity threshold; semantic similarity can still escape this surface metric.",

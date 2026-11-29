@@ -1,1 +1,1 @@
-parity2(77) case K=odd
+parity2[115] case x=odd

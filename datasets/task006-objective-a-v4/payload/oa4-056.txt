@@ -1,1 +1,1 @@
-P=parity2(243) case F:odd
+parity2 n=1 case _=odd

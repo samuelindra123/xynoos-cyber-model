@@ -1,1 +1,1 @@
-parity2 156 case e=even
+parity2(60) case 5=even

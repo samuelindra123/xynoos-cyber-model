@@ -1,1 +1,1 @@
-parity2 75 case d=odd
+parity2[246] case y=even

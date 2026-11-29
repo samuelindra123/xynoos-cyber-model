@@ -1,1 +1,1 @@
-parity2[232] case m=even
+parity2 96 case i=even

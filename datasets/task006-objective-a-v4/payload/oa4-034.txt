@@ -1,1 +1,1 @@
-parity2[21] case o=odd
+parity2:136 case 9=even

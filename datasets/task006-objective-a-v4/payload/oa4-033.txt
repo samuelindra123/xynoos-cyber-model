@@ -1,1 +1,1 @@
-parity2[160] case l=even
+parity2(216) case e=even
