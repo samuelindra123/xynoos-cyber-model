@@ -454,7 +454,7 @@ impl<S: BatchSource> Trainer<S> {
             }),
         )
         .map_err(|_| TrainingError::Logging("start_or_resume"))?;
-        Ok(Self {
+        let mut trainer = Self {
             root: root.to_path_buf(),
             identity,
             config,
@@ -479,7 +479,16 @@ impl<S: BatchSource> Trainer<S> {
             attempt_base_runtime_ns,
             experiment_id,
             finalized: false,
-        })
+        };
+        // Establish a durable step-zero recovery point before returning the
+        // trainer to any caller that can perform an optimizer update. The
+        // conservative maximum checkpoint I/O charge is journaled first, so
+        // interruption during serialization never refunds that work.
+        if resume.is_none() {
+            trainer.charge_auxiliary_work(CHECKPOINT_IO_WORK)?;
+            trainer.write_checkpoint_inner()?;
+        }
+        Ok(trainer)
     }
 
     pub fn model(&self) -> &Transformer {
@@ -3061,6 +3070,7 @@ mod tests {
 
         let full_root = root("resume-full");
         let full_source = VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
+        let initialization_start = Instant::now();
         let mut full = Trainer::new(
             &full_root,
             identity.clone(),
@@ -3070,6 +3080,32 @@ mod tests {
             StopToken::new(),
         )
         .unwrap();
+        let initialization_and_publication = initialization_start.elapsed();
+        let initial_checkpoint_bytes = fs::metadata(full_root.join("checkpoint.xyckpt"))
+            .unwrap()
+            .len();
+        let restore_start = Instant::now();
+        let initial = CheckpointCodec::load(&full_root, &identity, config, &tokenizer).unwrap();
+        let step_zero_restore = restore_start.elapsed();
+        assert_eq!(initial.optimizer_step, 0);
+        assert_eq!(initial.cursor, 0);
+        assert_eq!(initial.counters.completed_updates, 0);
+        assert_eq!(initial.counters.committed_consumed_tokens, 0);
+        assert_eq!(initial.counters.checkpoint_sequence, 1);
+        assert!(initial.counters.cumulative_work >= CHECKPOINT_IO_WORK);
+        let initial_parameters: Vec<Vec<u32>> = initial
+            .parameters
+            .iter()
+            .map(|values| values.iter().map(|value| value.to_bits()).collect())
+            .collect();
+        assert_eq!(initial_parameters, state_bits(&full).0);
+        println!(
+            "TASK006 StepZero checkpoint_bytes={initial_checkpoint_bytes} initialization_and_publication_ms={} restore_ms={} cumulative_work={} updates={}",
+            initialization_and_publication.as_secs_f64() * 1000.0,
+            step_zero_restore.as_secs_f64() * 1000.0,
+            initial.counters.cumulative_work,
+            initial.counters.completed_updates,
+        );
         let full_report = full.run(None).unwrap();
         let full_state = state_bits(&full);
         drop(full);
