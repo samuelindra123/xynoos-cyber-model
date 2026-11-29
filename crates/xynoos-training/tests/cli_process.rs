@@ -426,7 +426,11 @@ fn generate_cli_loads_explicit_zero_update_checkpoint_and_is_reproducible() {
     let active_lineage = AdvisoryLock::acquire(&artifact_root.join(".run.lock")).unwrap();
     let blocked = cli("generate", Some(&config), &artifact_root, &extras);
     assert_eq!(blocked.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&blocked.stderr).contains("training lineage is active"));
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("training lineage is active"),
+        "unexpected active-lineage rejection: {}",
+        String::from_utf8_lossy(&blocked.stderr)
+    );
     drop(active_lineage);
     let first = json_stdout(&cli("generate", Some(&config), &artifact_root, &extras));
     let second = json_stdout(&cli("generate", Some(&config), &artifact_root, &extras));
