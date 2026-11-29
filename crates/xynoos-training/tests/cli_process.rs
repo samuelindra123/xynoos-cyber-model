@@ -235,12 +235,32 @@ fn write_step_zero_control(config_path: &Path, data_root: &Path, artifact_root: 
         CheckpointCounters::default(),
     )
     .unwrap();
-    CheckpointCodec::write_atomic(artifact_root, &snapshot)
+    let checkpoint_sha = CheckpointCodec::write_atomic(artifact_root, &snapshot)
         .unwrap()
         .sha256
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect()
+        .collect::<String>();
+    let sidecar = json!({
+        "schema_version": 2,
+        "experiment_id": config_value["experiment_id"],
+        "repository_id": "samuelindra123/xynoos-cyber-model",
+        "source_revision": identity.source_revision(),
+        "dataset_id": identity.dataset_id(),
+        "configuration_file_sha256": hex(&Sha256::digest(fs::read(config_path).unwrap())),
+        "run_config_sha256": hex(&config.digest(&identity)),
+    });
+    fs::write(
+        artifact_root.join("experiment.json"),
+        serde_json::to_vec(&sidecar).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(
+        artifact_root.join("experiment.json"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    checkpoint_sha
 }
 
 fn json_stdout(output: &Output) -> Value {
