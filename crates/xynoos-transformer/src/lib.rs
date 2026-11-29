@@ -8,7 +8,8 @@ mod init;
 use std::fmt;
 use xynoos_autograd::{
     AdamW, AdamWStepMetrics, CandidateTrainingPolicy, GradientBatch, ParameterId, ParameterSet,
-    ReferenceTransformerBackward, ReferenceTransformerEvaluation, ResourceLimits, TapeMetrics,
+    ReferenceTransformerBackward, ReferenceTransformerEvaluation, ReferenceTransformerForward,
+    ResourceLimits, TapeMetrics,
 };
 use xynoos_data::Batch;
 use xynoos_tensor::Tensor;
@@ -276,27 +277,24 @@ impl Transformer {
         if length == 0 || length > self.config.context {
             return Err(Error::InvalidBatchShape);
         }
-        let mut target = Vec::new();
-        target
-            .try_reserve_exact(length)
-            .map_err(|_| Error::Autograd(xynoos_autograd::AutogradError::AllocationFailed))?;
-        target.extend(input.iter().skip(1).copied());
-        target.push(*input.last().ok_or(Error::InvalidBatchShape)?);
-
-        let mut loss = Vec::new();
-        loss.try_reserve_exact(length)
-            .map_err(|_| Error::Autograd(xynoos_autograd::AutogradError::AllocationFailed))?;
-        loss.resize(length, 0_u8);
-        *loss.last_mut().ok_or(Error::InvalidBatchShape)? = 1;
-
-        let evaluation = self.evaluate(ReferenceBatch {
-            shape: [1, length],
+        self.preflight_forward_tokens(length)?;
+        let forward = ReferenceTransformerForward::record(
+            &self.parameters,
+            [1, length],
             input,
-            target: &target,
-            valid: None,
-            loss: Some(&loss),
-        })?;
-        Ok(ForwardOutput(evaluation))
+            self.config.vocabulary,
+            self.config.heads,
+            self.config.layers,
+        )?;
+        Ok(ForwardOutput(forward))
+    }
+
+    /// Check the same shape, work, and ledger admission used by token inference.
+    pub fn preflight_forward_tokens(&self, length: usize) -> Result<(), Error> {
+        if length == 0 || length > self.config.context {
+            return Err(Error::InvalidBatchShape);
+        }
+        self.preflight_batch([1, length])
     }
 
     /// Evaluate exactly the authorized candidate at B=1 and T=32.
@@ -435,7 +433,7 @@ pub struct Evaluation<'a>(ReferenceTransformerEvaluation<'a>);
 
 /// Native inference view exposing logits and forward accounting only.
 #[derive(Debug)]
-pub struct ForwardOutput<'a>(Evaluation<'a>);
+pub struct ForwardOutput<'a>(ReferenceTransformerForward<'a>);
 
 impl ForwardOutput<'_> {
     pub fn logits(&self) -> &Tensor {
@@ -443,7 +441,7 @@ impl ForwardOutput<'_> {
     }
 
     pub fn metrics(&self) -> Result<TapeMetrics, Error> {
-        self.0.metrics()
+        Ok(self.0.metrics()?)
     }
 }
 

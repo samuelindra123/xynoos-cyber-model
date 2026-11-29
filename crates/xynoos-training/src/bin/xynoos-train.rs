@@ -31,6 +31,7 @@ const FIT_RECORD_MAX: usize = 16 * 1024;
 const SIDECAR: &str = "experiment.json";
 const PROCESS_PID: &str = "process.pid";
 const MODEL_T: usize = 32;
+const INFERENCE_CLI_METADATA_BOUND: usize = 64 * 1024;
 
 type CliResult<T> = Result<T, String>;
 
@@ -79,6 +80,7 @@ struct Prepared {
     tokenizer: FittedTokenizer,
     stream: StreamConfig,
     dataset_root: PathBuf,
+    inference_external_memory_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,7 +208,7 @@ struct LaunchLock {
 
 fn main() {
     let values: Vec<String> = env::args().skip(1).collect();
-    if values.iter().any(|item| item == "--help" || item == "-h") {
+    if values.len() == 1 && matches!(values[0].as_str(), "--help" | "-h") {
         print_help();
         return;
     }
@@ -224,6 +226,7 @@ fn main() {
 }
 
 fn dispatch(args: Args) -> Result<(), i32> {
+    let command_started = std::time::Instant::now();
     if let Err(error) = validate_root(&args.root) {
         return Err(report(error));
     }
@@ -234,10 +237,9 @@ fn dispatch(args: Args) -> Result<(), i32> {
     ) {
         ensure_artifact_root_outside_checkout(&args.root).map_err(report)?;
     }
-    let _launch_lock = if matches!(
-        args.command,
-        CommandKind::Run | CommandKind::Resume | CommandKind::Generate
-    ) && !detached_child
+    let _launch_lock = if (matches!(args.command, CommandKind::Run | CommandKind::Resume)
+        && !detached_child)
+        || args.command == CommandKind::Generate
     {
         Some(acquire_launch_lock(&args.root).map_err(report)?)
     } else {
@@ -267,11 +269,11 @@ fn dispatch(args: Args) -> Result<(), i32> {
             {
                 return Err(report("another process owns this experiment lineage"));
             }
-            if args.command == CommandKind::Generate && live_run_lock(&args.root).map_err(report)? {
-                return Err(report(
-                    "cannot load a checkpoint while its training lineage is active",
-                ));
-            }
+            let _generation_lineage_lock = if args.command == CommandKind::Generate {
+                Some(acquire_generation_lineage_lock(&args.root).map_err(report)?)
+            } else {
+                None
+            };
             match args.command {
                 CommandKind::Validate => {
                     let result = validation_json(&prepared, &args.root);
@@ -350,7 +352,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                         "{}",
                         json!({
                             "experiment_id": prepared.experiment_id,
-                            "sha256": hex(&data.digest),
+                            "integrity_payload_sha256": hex(&data.digest),
                             "configuration_sha256": hex(&data.configuration_digest),
                             "cursor": data.cursor,
                             "optimizer_step": data.optimizer_step,
@@ -390,6 +392,20 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             .owned_memory_bytes()
                             .min(prepared.config.autograd_limits().max_bytes()),
                     );
+                    if generation.prompt.len() > TokenizerLimits::MAX.input_bytes {
+                        return Err(report("prompt exceeds the tokenizer input-byte limit"));
+                    }
+                    let inference_external_memory_bytes = prepared
+                        .inference_external_memory_bytes
+                        .checked_add(generation.prompt.capacity())
+                        .and_then(|bytes| bytes.checked_add(INFERENCE_CLI_METADATA_BOUND))
+                        .ok_or_else(|| report("inference source memory bound overflow"))?;
+                    let model_memory_limit = memory_limit
+                        .checked_sub(inference_external_memory_bytes)
+                        .filter(|&bytes| bytes > 0)
+                        .ok_or_else(|| {
+                            report("retained dataset, tokenizer, prompt, and CLI state exceed the memory limit")
+                        })?;
                     let runtime_limit = generation.runtime_limit_seconds.unwrap_or(
                         prepared
                             .config
@@ -400,12 +416,18 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     );
                     let context_limit = generation
                         .context_limit
-                        .unwrap_or(prepared.config.model().context);
+                        .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
+                    if context_limit == 0 || context_limit > InferenceLimits::MAX_CONTEXT_TOKENS {
+                        return Err(report(format!(
+                            "context limit must be between 1 and {} for the current forward-work ceiling",
+                            InferenceLimits::MAX_CONTEXT_TOKENS
+                        )));
+                    }
                     let limits = InferenceLimits::new(
                         context_limit,
                         generation.max_tokens,
                         work_limit,
-                        memory_limit,
+                        model_memory_limit,
                         Duration::from_secs(runtime_limit),
                     )
                     .map_err(report)?;
@@ -417,6 +439,12 @@ fn dispatch(args: Args) -> Result<(), i32> {
                         limits,
                     )
                     .map_err(report)?;
+                    let loading_memory_bound = inference_external_memory_bytes
+                        .checked_add(model.loading_memory_bound_bytes())
+                        .ok_or_else(|| report("loading memory bound overflow"))?;
+                    if loading_memory_bound > memory_limit {
+                        return Err(report("checkpoint loading exceeds the CLI memory limit"));
+                    }
                     if generation.checkpoint_sha256 != hex(&model.checkpoint_sha256()) {
                         return Err(report(
                             "checkpoint identity does not match --checkpoint-sha256",
@@ -439,7 +467,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     let result = model
                         .generate(prepared.tokenizer.model(), &generation.prompt, request)
                         .map_err(report)?;
-                    let output_memory_available = memory_limit
+                    let output_memory_available = model_memory_limit
                         .checked_sub(result.owned_memory_peak_bytes)
                         .ok_or_else(|| {
                             report("generation exceeded its reserved memory limit".to_owned())
@@ -449,10 +477,14 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     let output_memory_reservation = output_bytes_limit
                         .checked_mul(16)
                         .ok_or_else(|| report("output memory reservation overflow".to_owned()))?;
-                    let cli_owned_memory_bound = result
-                        .owned_memory_peak_bytes
-                        .checked_add(output_memory_reservation)
-                        .ok_or_else(|| report("inference memory bound overflow".to_owned()))?;
+                    let generation_memory_bound = inference_external_memory_bytes
+                        .checked_add(result.owned_memory_peak_bytes)
+                        .and_then(|bytes| bytes.checked_add(output_memory_reservation))
+                        .ok_or_else(|| report("generation memory bound overflow"))?;
+                    let cli_owned_memory_bound = loading_memory_bound.max(generation_memory_bound);
+                    if cli_owned_memory_bound > memory_limit {
+                        return Err(report("generation and output exceed the CLI memory limit"));
+                    }
                     let tokenizer_retained_bytes = prepared
                         .tokenizer
                         .model()
@@ -474,68 +506,84 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             decode_limits,
                         )
                         .map_err(|error| report(format!("generated token decode: {error:?}")))?;
-                    let process_vm_hwm_bytes =
+                    let process_vm_hwm_before_output_bytes =
                         process_vm_hwm_bytes().or(result.process_vm_hwm_bytes);
                     let generated_text_is_utf8 = std::str::from_utf8(&decoded_bytes).is_ok();
                     let decoded = String::from_utf8_lossy(&decoded_bytes).into_owned();
                     let generated_bytes_hex = hex(&decoded_bytes);
                     let model_config = model.model_config();
-                    println!(
-                        "{}",
-                        json!({
-                            "status": "generated",
-                            "model": {
-                                "model_id": xynoos_training::MODEL_ID,
-                                "vocabulary": model_config.vocabulary,
-                                "width": model_config.width,
-                                "layers": model_config.layers,
-                                "heads": model_config.heads,
-                                "ffn": model_config.ffn,
-                                "context": model_config.context,
-                                "parameter_count": model.parameter_count(),
-                                "source_revision": model.source_revision(),
-                                "initialization_seed": model.initialization_seed(),
-                                "checkpoint_optimizer_step": model.checkpoint_optimizer_step(),
-                                "parameter_sha256": hex(&model.parameter_sha256()),
-                            },
-                            "checkpoint": {
-                                "sha256": hex(&model.checkpoint_sha256()),
-                                "configuration_sha256": hex(&model.configuration_sha256()),
-                                "bytes": model.checkpoint_bytes(),
-                            },
-                            "tokenizer": {
-                                "algorithm": prepared.tokenizer.model().algorithm(),
-                                "sha256": hex(&model.tokenizer_sha256()),
-                                "prompt_token_ids": result.prompt_token_ids,
-                            },
-                            "generation": {
-                                "seed": generation.seed,
-                                "strategy": if generation.temperature == 0.0 { "greedy" } else { "sample" },
-                                "temperature": generation.temperature,
-                                "top_k": generation.top_k,
-                                "max_new_tokens": generation.max_tokens,
-                                "generated_token_ids": result.generated_token_ids,
-                                "generated_text": decoded,
-                                "generated_text_is_utf8": generated_text_is_utf8,
-                                "generated_bytes_hex": generated_bytes_hex,
-                                "finish_reason": result.finish_reason.as_str(),
-                                "forward_passes": result.forward_passes,
-                                "load_elapsed_ms": model.load_elapsed().as_secs_f64() * 1000.0,
-                                "first_token_latency_ms": result.first_token_latency.map(|value| value.as_secs_f64() * 1000.0),
-                                "generation_elapsed_ms": result.generation_elapsed.as_secs_f64() * 1000.0,
-                                "tokens_per_second": result.tokens_per_second,
-                                "load_work_units": result.load_work_units,
-                                "tokenizer_work_limit_units": result.tokenizer_work_limit_units,
-                                "forward_work_units": result.forward_work_units,
-                                "total_work_bound_units": result.total_work_bound_units,
-                                "loading_memory_bound_bytes": model.loading_memory_bound_bytes(),
-                                "owned_memory_peak_bytes": result.owned_memory_peak_bytes,
-                                "output_memory_reservation_bytes": output_memory_reservation,
-                                "inference_memory_bound_bytes": cli_owned_memory_bound,
-                                "process_vm_hwm_bytes": process_vm_hwm_bytes,
-                            },
-                        })
-                    );
+                    let cli_elapsed_before_output_ms =
+                        command_started.elapsed().as_secs_f64() * 1000.0;
+                    if command_started.elapsed() > Duration::from_secs(runtime_limit) {
+                        return Err(report("CLI inference exceeded its runtime limit"));
+                    }
+                    let output = json!({
+                        "status": "generated",
+                        "model": {
+                            "model_id": xynoos_training::MODEL_ID,
+                            "vocabulary": model_config.vocabulary,
+                            "width": model_config.width,
+                            "layers": model_config.layers,
+                            "heads": model_config.heads,
+                            "ffn": model_config.ffn,
+                            "context": model_config.context,
+                            "parameter_count": model.parameter_count(),
+                            "source_revision": model.source_revision(),
+                            "initialization_seed": model.initialization_seed(),
+                            "checkpoint_optimizer_step": model.checkpoint_optimizer_step(),
+                            "parameter_sha256": hex(&model.parameter_sha256()),
+                        },
+                        "checkpoint": {
+                            "integrity_payload_sha256": hex(&model.checkpoint_sha256()),
+                            "configuration_sha256": hex(&model.configuration_sha256()),
+                            "bytes": model.checkpoint_bytes(),
+                        },
+                        "tokenizer": {
+                            "algorithm": prepared.tokenizer.model().algorithm(),
+                            "sha256": hex(&model.tokenizer_sha256()),
+                            "prompt_token_ids": result.prompt_token_ids,
+                        },
+                        "generation": {
+                            "seed": generation.seed,
+                            "strategy": if generation.temperature == 0.0 { "greedy" } else { "sample" },
+                            "temperature": generation.temperature,
+                            "top_k": generation.top_k,
+                            "max_new_tokens": generation.max_tokens,
+                            "generated_token_ids": result.generated_token_ids,
+                            "generated_text": decoded,
+                            "generated_text_is_utf8": generated_text_is_utf8,
+                            "generated_bytes_hex": generated_bytes_hex,
+                            "finish_reason": result.finish_reason.as_str(),
+                            "forward_passes": result.forward_passes,
+                            "load_elapsed_ms": model.load_elapsed().as_secs_f64() * 1000.0,
+                            "first_token_latency_ms": result.first_token_latency.map(|value| value.as_secs_f64() * 1000.0),
+                            "generation_elapsed_ms": result.generation_elapsed.as_secs_f64() * 1000.0,
+                            "tokens_per_second": result.tokens_per_second,
+                            "load_work_units": result.load_work_units,
+                            "tokenizer_work_limit_units": result.tokenizer_work_limit_units,
+                            "forward_work_units": result.forward_work_units,
+                            "inference_work_bound_units": result.inference_work_bound_units,
+                            "loading_memory_bound_bytes": loading_memory_bound,
+                            "model_owned_memory_peak_bytes": result.owned_memory_peak_bytes,
+                            "output_memory_reservation_bytes": output_memory_reservation,
+                            "inference_memory_bound_bytes": cli_owned_memory_bound,
+                            "process_vm_hwm_before_output_bytes": process_vm_hwm_before_output_bytes,
+                            "cli_elapsed_before_output_ms": cli_elapsed_before_output_ms,
+                        },
+                    });
+                    let output = serde_json::to_string(&output)
+                        .map_err(|error| report(format!("generation JSON: {error}")))?;
+                    if command_started.elapsed() > Duration::from_secs(runtime_limit) {
+                        return Err(report("CLI inference exceeded its runtime limit"));
+                    }
+                    let stdout = std::io::stdout();
+                    let mut stdout = stdout.lock();
+                    writeln!(stdout, "{output}")
+                        .and_then(|()| stdout.flush())
+                        .map_err(|error| report(format!("generation output: {error}")))?;
+                    if let Some(bytes) = process_vm_hwm_bytes() {
+                        eprintln!("xynoos-train: process_vm_hwm_after_output_bytes={bytes}");
+                    }
                     Ok(())
                 }
                 CommandKind::Stop => unreachable!(),
@@ -545,7 +593,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
 }
 
 fn parse_args(args: Vec<String>) -> CliResult<Args> {
-    if args.is_empty() || args.iter().any(|item| item == "--help" || item == "-h") {
+    if args.is_empty() {
         print_help();
         return Err("help".into());
     }
@@ -1081,11 +1129,11 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     config
         .validate(&identity, tokenizer_model)
         .map_err(|error| format!("configuration identity: {error:?}"))?;
-    let tokenizer_accounted = tokenizer
+    let tokenizer_model_bytes = tokenizer
         .model()
         .retained_bytes()
         .map_err(|error| format!("tokenizer memory: {error:?}"))?;
-    let tokenizer_accounted = tokenizer_accounted
+    let tokenizer_accounted = tokenizer_model_bytes
         .checked_add(tokenizer.artifact().len())
         .and_then(|bytes| {
             let record = tokenizer.record();
@@ -1104,6 +1152,10 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     {
         return Err("source retained memory exceeds its reserved child budget".into());
     }
+    let inference_external_memory_bytes = tokenizer_accounted
+        .checked_sub(tokenizer_model_bytes)
+        .and_then(|bytes| bytes.checked_add(dataset.retained_metadata_bytes()))
+        .ok_or("inference source memory accounting overflow")?;
     Ok(Prepared {
         config_sha256: Sha256::digest(&raw_config).into(),
         experiment_id,
@@ -1116,6 +1168,7 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
         tokenizer,
         stream,
         dataset_root,
+        inference_external_memory_bytes,
     })
 }
 
@@ -1354,6 +1407,16 @@ fn acquire_launch_lock(root: &Path) -> CliResult<LaunchLock> {
         Err(LockError::RecoveryFailure(kind)) => {
             Err(format!("detached launch lock recovery failed: {kind:?}"))
         }
+    }
+}
+
+fn acquire_generation_lineage_lock(root: &Path) -> CliResult<LaunchLock> {
+    match AdvisoryLock::acquire(&root.join(".run.lock")) {
+        Ok(lock) => Ok(LaunchLock { _lock: lock }),
+        Err(LockError::Contended) => {
+            Err("cannot load a checkpoint while its training lineage is active".into())
+        }
+        Err(LockError::RecoveryFailure(kind)) => Err(format!("run lock recovery failed: {kind:?}")),
     }
 }
 
@@ -1991,7 +2054,7 @@ fn report(error: impl std::fmt::Display) -> i32 {
 
 fn print_help() {
     eprintln!(
-        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N]"
+        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
     );
 }
 
@@ -2144,7 +2207,7 @@ mod tests {
             "--artifact-root".to_owned(),
             root.display().to_string(),
             "--prompt".to_owned(),
-            "test".to_owned(),
+            "--help".to_owned(),
             "--max-tokens".to_owned(),
             "4".to_owned(),
             "--seed".to_owned(),
@@ -2156,7 +2219,7 @@ mod tests {
         ];
         let parsed = parse_args(valid.clone()).unwrap();
         let generation = parsed.generate.unwrap();
-        assert_eq!(generation.prompt, "test");
+        assert_eq!(generation.prompt, "--help");
         assert_eq!(generation.max_tokens, 4);
         assert_eq!(generation.seed, 7);
 
@@ -2183,5 +2246,21 @@ mod tests {
             parse_args(missing_identity),
             Err(ref error) if error.contains("--checkpoint-sha256 is required")
         ));
+    }
+
+    #[test]
+    fn generation_lineage_lock_excludes_trainer_admission_until_drop() {
+        let scratch = Scratch::new("generate-lineage-lock");
+        let root = scratch.0.join("artifacts");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let lock = acquire_generation_lineage_lock(&root).unwrap();
+        assert!(live_run_lock(&root).unwrap());
+        assert!(matches!(
+            AdvisoryLock::acquire(&root.join(".run.lock")),
+            Err(LockError::Contended)
+        ));
+        drop(lock);
+        assert!(!live_run_lock(&root).unwrap());
     }
 }

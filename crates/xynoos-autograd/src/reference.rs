@@ -66,6 +66,10 @@ pub(crate) struct Reference {
 }
 
 impl Reference {
+    pub(crate) fn has_supervised_targets(&self) -> bool {
+        self.active > 0
+    }
+
     pub(crate) fn new(
         budget: &Budget,
         batch: ReferenceBatch<'_>,
@@ -143,6 +147,52 @@ impl Reference {
                 target: Table::copy(budget, batch.target)?,
                 valid: mask(batch.valid)?,
                 loss: mask(batch.loss)?,
+            },
+            work,
+        ))
+    }
+
+    /// Initialize an inference-only reference graph without target or loss-mask
+    /// buffers. Its forward kernels still use an all-valid sequence mask.
+    pub(crate) fn new_logits(
+        budget: &Budget,
+        shape: [usize; 2],
+        input: &[u32],
+        vocab: usize,
+        heads: usize,
+    ) -> Result<(Self, usize), Error> {
+        let [b, t] = shape;
+        let rows = mul(b, t)?;
+        if !(1..=64).contains(&b)
+            || !(1..=2048).contains(&t)
+            || rows > 65_536
+            || heads == 0
+            || !(260..=772).contains(&vocab)
+            || input.len() != rows
+        {
+            return Err(Error::InvalidReferenceShape);
+        }
+        let work = mul(rows, 24)?;
+        budget.limits.check_work(Pass::Forward, work)?;
+        for (index, &token) in input.iter().enumerate() {
+            if token as usize >= vocab || matches!(token, PAD | DOC_SEP) {
+                return Err(Error::InvalidToken {
+                    index,
+                    target: false,
+                });
+            }
+        }
+        Ok((
+            Self {
+                nodes: Table::empty(),
+                shape,
+                vocab,
+                heads,
+                active: 0,
+                input: Table::copy(budget, input)?,
+                target: Table::empty(),
+                valid: Table::filled(budget, rows, 1)?,
+                loss: Table::empty(),
             },
             work,
         ))

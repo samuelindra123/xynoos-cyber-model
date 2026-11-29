@@ -429,6 +429,17 @@ fn generate_cli_loads_explicit_zero_update_checkpoint_and_is_reproducible() {
     fs::create_dir(&artifact_root).unwrap();
     fs::set_permissions(&artifact_root, fs::Permissions::from_mode(0o700)).unwrap();
     let checkpoint_sha = write_step_zero_control(&config, &data_root, &artifact_root);
+    let complete_file_sha = hex(&Sha256::digest(
+        fs::read(artifact_root.join("checkpoint.xyckpt")).unwrap(),
+    ));
+    assert_ne!(checkpoint_sha, complete_file_sha);
+    let inspected = json_stdout(&cli(
+        "inspect-checkpoint",
+        Some(&config),
+        &artifact_root,
+        &[],
+    ));
+    assert_eq!(inspected["integrity_payload_sha256"], checkpoint_sha);
     let config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     let tokenizer_sha = config_value["tokenizer_sha256"].as_str().unwrap();
     let extras = [
@@ -452,11 +463,19 @@ fn generate_cli_loads_explicit_zero_update_checkpoint_and_is_reproducible() {
         String::from_utf8_lossy(&blocked.stderr)
     );
     drop(active_lineage);
-    let first = json_stdout(&cli("generate", Some(&config), &artifact_root, &extras));
+    let first_process = cli("generate", Some(&config), &artifact_root, &extras);
+    assert!(
+        String::from_utf8_lossy(&first_process.stderr)
+            .contains("process_vm_hwm_after_output_bytes=")
+    );
+    let first = json_stdout(&first_process);
     let second = json_stdout(&cli("generate", Some(&config), &artifact_root, &extras));
     assert_eq!(first["status"], "generated");
     assert_eq!(first["model"]["checkpoint_optimizer_step"], 0);
-    assert_eq!(first["checkpoint"]["sha256"], checkpoint_sha);
+    assert_eq!(
+        first["checkpoint"]["integrity_payload_sha256"],
+        checkpoint_sha
+    );
     assert_eq!(first["tokenizer"]["sha256"], tokenizer_sha);
     assert_eq!(first["model"]["parameter_count"], 914_400);
     assert_eq!(
@@ -469,32 +488,44 @@ fn generate_cli_loads_explicit_zero_update_checkpoint_and_is_reproducible() {
     );
     assert_eq!(first["generation"]["seed"], 17);
     assert!(
-        first["generation"]["total_work_bound_units"]
+        first["generation"]["inference_work_bound_units"]
             .as_u64()
             .unwrap()
             <= 8_000_000_000
     );
     assert!(
-        first["generation"]["owned_memory_peak_bytes"]
+        first["generation"]["model_owned_memory_peak_bytes"]
             .as_u64()
             .unwrap()
             <= 64 * 1024 * 1024
     );
     assert!(
-        first["generation"]["process_vm_hwm_bytes"]
+        first["generation"]["loading_memory_bound_bytes"]
+            .as_u64()
+            .unwrap()
+            <= 64 * 1024 * 1024
+    );
+    assert!(
+        first["generation"]["inference_memory_bound_bytes"]
+            .as_u64()
+            .unwrap()
+            <= 64 * 1024 * 1024
+    );
+    assert!(
+        first["generation"]["process_vm_hwm_before_output_bytes"]
             .as_u64()
             .is_some()
     );
     println!(
-        "TASK007 synthetic_inference checkpoint_bytes={} load_ms={} first_token_ms={:?} generation_ms={} tokens_per_second={:?} inference_memory_bound_bytes={} process_vm_hwm_bytes={:?} total_work_bound_units={}",
+        "TASK007 synthetic_inference checkpoint_bytes={} load_ms={} first_token_ms={:?} generation_ms={} tokens_per_second={:?} inference_memory_bound_bytes={} process_vm_hwm_before_output_bytes={:?} inference_work_bound_units={}",
         first["checkpoint"]["bytes"],
         first["generation"]["load_elapsed_ms"],
         first["generation"]["first_token_latency_ms"],
         first["generation"]["generation_elapsed_ms"],
         first["generation"]["tokens_per_second"],
         first["generation"]["inference_memory_bound_bytes"],
-        first["generation"]["process_vm_hwm_bytes"],
-        first["generation"]["total_work_bound_units"],
+        first["generation"]["process_vm_hwm_before_output_bytes"],
+        first["generation"]["inference_work_bound_units"],
     );
 }
 

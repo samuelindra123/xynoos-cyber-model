@@ -225,9 +225,16 @@ fn mathematical_full_forward_backward_and_tying() {
         .take_while(|&&mask| mask == 1)
         .count();
     let forward_reference = model.evaluate(batch.row(0, valid_prefix)).unwrap();
+    let evaluation_metrics = forward_reference.metrics().unwrap();
     let expected_logits = forward_reference.logits().data().to_vec();
     let forward_only = model.forward_tokens(&batch.input[..valid_prefix]).unwrap();
+    let forward_metrics = forward_only.metrics().unwrap();
     assert_eq!(forward_only.logits().shape(), &[1, valid_prefix, 260]);
+    assert_eq!(
+        forward_metrics.operations + 1,
+        evaluation_metrics.operations
+    );
+    assert!(forward_metrics.forward_work < evaluation_metrics.forward_work);
     assert_eq!(
         forward_only
             .logits()

@@ -13,9 +13,13 @@ use crate::{CheckpointCodec, RunIdentity, TrainingConfig, TrainingError, process
 
 const MAX_GENERATION_WORK: u64 = 8_000_000_000;
 const MAX_INFERENCE_RUNTIME: Duration = Duration::from_secs(120);
+// At the ordinary 100M per-pass work ceiling, this no-cache reference path
+// admits inputs through 47 tokens. A 48-token input exceeds the measured
+// forward-work ceiling, so the total sequence limit is 48 including output.
+const MAX_INFERENCE_CONTEXT: usize = 48;
 const CHECKPOINT_STAGE_BOUND: usize = 17 * 1024 * 1024;
 const MODEL_STAGE_BOUND_PER_PARAMETER: usize = 8;
-const INFERENCE_TEMPORARY_MEMORY_BOUND: usize = 16 * 1024;
+const INFERENCE_TEMPORARY_MEMORY_BOUND: usize = TokenizerLimits::MAX.buffer_bytes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceLimits {
@@ -29,6 +33,7 @@ pub struct InferenceLimits {
 impl InferenceLimits {
     pub const MAX_WORK_UNITS: u64 = MAX_GENERATION_WORK;
     pub const MAX_RUNTIME: Duration = MAX_INFERENCE_RUNTIME;
+    pub const MAX_CONTEXT_TOKENS: usize = MAX_INFERENCE_CONTEXT;
 
     pub fn new(
         context_tokens: usize,
@@ -38,7 +43,7 @@ impl InferenceLimits {
         runtime: Duration,
     ) -> Result<Self, InferenceError> {
         if context_tokens == 0
-            || context_tokens > Config::RESEARCH_CANDIDATE.context
+            || context_tokens > MAX_INFERENCE_CONTEXT
             || generated_tokens > Config::RESEARCH_CANDIDATE.context
             || total_work_units == 0
             || total_work_units > MAX_GENERATION_WORK
@@ -179,7 +184,7 @@ pub struct GenerationResult {
     pub forward_work_units: u64,
     pub load_work_units: u64,
     pub tokenizer_work_limit_units: u64,
-    pub total_work_bound_units: u64,
+    pub inference_work_bound_units: u64,
     pub first_token_latency: Option<Duration>,
     pub generation_elapsed: Duration,
     pub tokens_per_second: Option<f64>,
@@ -284,9 +289,12 @@ impl NativeInferenceModel {
                 .map_err(InferenceError::Transformer)?,
         )
         .map_err(|_| InferenceError::ArithmeticOverflow)?;
+        let tokenizer_identity_work = u64::try_from(TokenizerLimits::MAX.artifact_bytes)
+            .map_err(|_| InferenceError::ArithmeticOverflow)?;
         let load_work_units = checkpoint_bytes
             .checked_mul(2)
             .and_then(|read_work| read_work.checked_add(initialization_work))
+            .and_then(|work| work.checked_add(tokenizer_identity_work))
             .ok_or(InferenceError::ArithmeticOverflow)?;
         if load_work_units > limits.total_work_units {
             return Err(InferenceError::WorkLimit {
@@ -414,13 +422,17 @@ impl NativeInferenceModel {
         request: GenerationRequest,
     ) -> Result<GenerationResult, InferenceError> {
         let generation_started = Instant::now();
-        self.validate_tokenizer(tokenizer)?;
         if request.max_new_tokens > self.limits.generated_tokens {
             return Err(InferenceError::InvalidRequest("maximum_generated_tokens"));
         }
         validate_strategy(request.strategy, self.model.config().vocabulary)?;
-        let tokenizer_work_limit_units = u64::try_from(TokenizerLimits::MAX.encoding_work)
-            .map_err(|_| InferenceError::ArithmeticOverflow)?;
+        let tokenizer_work_limit_units = u64::try_from(
+            TokenizerLimits::MAX
+                .encoding_work
+                .checked_add(TokenizerLimits::MAX.artifact_bytes)
+                .ok_or(InferenceError::ArithmeticOverflow)?,
+        )
+        .map_err(|_| InferenceError::ArithmeticOverflow)?;
         let pre_tokenization_work = self
             .load_work_units
             .checked_add(tokenizer_work_limit_units)
@@ -441,6 +453,14 @@ impl NativeInferenceModel {
         let step_capacity = request
             .max_new_tokens
             .min(self.limits.context_tokens - prompt_token_ids.len());
+        for length in prompt_token_ids.len()
+            ..prompt_token_ids
+                .len()
+                .checked_add(step_capacity)
+                .ok_or(InferenceError::ArithmeticOverflow)?
+        {
+            self.model.preflight_forward_tokens(length)?;
+        }
         let max_pass_work = u64::try_from(self.model.parameters().limits().max_work())
             .map_err(|_| InferenceError::ArithmeticOverflow)?;
         let admitted_generation_work = u64::try_from(step_capacity)
@@ -495,14 +515,14 @@ impl NativeInferenceModel {
             forward_work_units = forward_work_units
                 .checked_add(work)
                 .ok_or(InferenceError::ArithmeticOverflow)?;
-            let total_work_bound_units = self
+            let inference_work_bound_units = self
                 .load_work_units
                 .checked_add(tokenizer_work_limit_units)
                 .and_then(|work| work.checked_add(forward_work_units))
                 .ok_or(InferenceError::ArithmeticOverflow)?;
-            if total_work_bound_units > self.limits.total_work_units {
+            if inference_work_bound_units > self.limits.total_work_units {
                 return Err(InferenceError::WorkLimit {
-                    requested: total_work_bound_units,
+                    requested: inference_work_bound_units,
                     limit: self.limits.total_work_units,
                 });
             }
@@ -552,7 +572,7 @@ impl NativeInferenceModel {
             forward_work_units,
             load_work_units: self.load_work_units,
             tokenizer_work_limit_units,
-            total_work_bound_units: self
+            inference_work_bound_units: self
                 .load_work_units
                 .checked_add(tokenizer_work_limit_units)
                 .and_then(|work| work.checked_add(forward_work_units))
@@ -567,7 +587,7 @@ impl NativeInferenceModel {
 
     fn validate_tokenizer(&self, tokenizer: &Tokenizer) -> Result<(), InferenceError> {
         let artifact = TokenizerArtifact::serialize(tokenizer, TokenizerLimits::MAX)?;
-        let actual: [u8; 32] = Sha256::digest(artifact).into();
+        let actual: [u8; 32] = Sha256::digest(&artifact).into();
         if actual != self.tokenizer_sha256 {
             return Err(InferenceError::InvalidRequest(
                 "tokenizer_identity_mismatch",
@@ -632,21 +652,29 @@ fn choose_token(
     }
     match strategy {
         DecodingStrategy::Greedy => {
-            let mut best = 0;
-            for index in 1..logits.len() {
-                if logits[index] > logits[best] {
-                    best = index;
+            let mut best = None;
+            for (index, value) in logits.iter().enumerate() {
+                if is_forbidden_generation_token(index as u32) {
+                    continue;
+                }
+                if best.is_none_or(|previous| *value > logits[previous]) {
+                    best = Some(index);
                 }
             }
-            Ok(best as u32)
+            best.map(|token| token as u32)
+                .ok_or(InferenceError::InvalidRequest("no_sampleable_tokens"))
         }
         DecodingStrategy::Sample { temperature, top_k } => {
             let temperature = f64::from(temperature);
             let mut candidates: Vec<(usize, f64)> = logits
                 .iter()
                 .enumerate()
+                .filter(|(token, _)| !is_forbidden_generation_token(*token as u32))
                 .map(|(token, logit)| (token, f64::from(*logit) / temperature))
                 .collect();
+            if candidates.is_empty() {
+                return Err(InferenceError::InvalidRequest("no_sampleable_tokens"));
+            }
             candidates.sort_unstable_by(|left, right| {
                 right
                     .1
@@ -684,6 +712,12 @@ fn choose_token(
             Ok(candidates.last().expect("nonempty logits").0 as u32)
         }
     }
+}
+
+fn is_forbidden_generation_token(token: u32) -> bool {
+    token == SpecialToken::Bos.id()
+        || token == SpecialToken::Pad.id()
+        || token == SpecialToken::DocSep.id()
 }
 
 fn append_generated_token(
@@ -810,7 +844,7 @@ mod tests {
 
     fn limits(max_work: u64) -> InferenceLimits {
         InferenceLimits::new(
-            128,
+            MAX_INFERENCE_CONTEXT,
             128,
             max_work,
             64 * 1024 * 1024,
@@ -849,7 +883,7 @@ mod tests {
         CheckpointCodec::write_atomic(&root, &snapshot).unwrap();
 
         let insufficient_memory = InferenceLimits::new(
-            128,
+            MAX_INFERENCE_CONTEXT,
             4,
             8_000_000_000,
             16 * 1024 * 1024,
@@ -894,30 +928,49 @@ mod tests {
         assert_eq!(first.forward_passes, 3);
         assert_eq!(first.forward_work_units, second.forward_work_units);
         assert_eq!(
-            first.total_work_bound_units,
+            first.inference_work_bound_units,
             first.load_work_units + first.tokenizer_work_limit_units + first.forward_work_units
         );
         assert!(first.owned_memory_peak_bytes <= loaded.limits().owned_memory_bytes());
         assert!(first.process_vm_hwm_bytes.is_some());
+        let low_work_limits = InferenceLimits::new(
+            MAX_INFERENCE_CONTEXT,
+            1,
+            100_000_000,
+            64 * 1024 * 1024,
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        let low_work_model = NativeInferenceModel::load_checkpoint(
+            &root,
+            &identity,
+            config,
+            &tokenizer,
+            low_work_limits,
+        )
+        .unwrap();
         assert!(matches!(
-            loaded.generate(
+            low_work_model.generate(
                 &tokenizer,
-                "",
-                GenerationRequest::new(128, 17, DecodingStrategy::Greedy).unwrap(),
+                "small control",
+                GenerationRequest::new(1, 17, DecodingStrategy::Greedy).unwrap(),
             ),
             Err(InferenceError::WorkLimit {
-                limit: 8_000_000_000,
+                limit: 100_000_000,
                 ..
             })
         ));
-        let too_long = String::from_utf8(vec![1; 129]).unwrap();
+        let too_long = "ÿ".repeat(24);
         assert!(matches!(
             loaded.generate(
                 &tokenizer,
                 &too_long,
                 GenerationRequest::new(1, 17, DecodingStrategy::Greedy).unwrap()
             ),
-            Err(InferenceError::ContextLimit { limit: 128, .. })
+            Err(InferenceError::ContextLimit {
+                limit: MAX_INFERENCE_CONTEXT,
+                ..
+            })
         ));
         let mut corrupted = fs::read(root.join("checkpoint.xyckpt")).unwrap();
         let last = corrupted.len() - 1;
@@ -932,6 +985,55 @@ mod tests {
                 limits(8_000_000_000),
             ),
             Err(InferenceError::Checkpoint(_))
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn inference_context_work_ceiling_boundary_is_admitted() {
+        let tokenizer = tokenizer();
+        let config = config();
+        let identity = identity(&tokenizer);
+        let model = Transformer::new(
+            Config::RESEARCH_CANDIDATE,
+            &tokenizer,
+            107,
+            ResourceLimits::default(),
+        )
+        .unwrap();
+        let optimizer = AdamW::new(model.parameters(), config.optimizer()).unwrap();
+        let snapshot = CheckpointSnapshot::new(
+            &identity,
+            config,
+            &model,
+            &optimizer,
+            CheckpointCounters::default(),
+        )
+        .unwrap();
+        let root = root();
+        CheckpointCodec::write_atomic(&root, &snapshot).unwrap();
+        let loaded = NativeInferenceModel::load_checkpoint(
+            &root,
+            &identity,
+            config,
+            &tokenizer,
+            limits(8_000_000_000),
+        )
+        .unwrap();
+        let maximum_admitted_prefix = vec![SpecialToken::Bos.id(); MAX_INFERENCE_CONTEXT - 1];
+        let boundary = loaded
+            .model
+            .forward_tokens(&maximum_admitted_prefix)
+            .unwrap();
+        assert!(boundary.metrics().unwrap().forward_work <= 100_000_000);
+        drop(boundary);
+        assert!(matches!(
+            loaded
+                .model
+                .forward_tokens(&[SpecialToken::Bos.id(); MAX_INFERENCE_CONTEXT]),
+            Err(xynoos_transformer::Error::Autograd(
+                AutogradError::WorkLimit { .. }
+            ))
         ));
         fs::remove_dir_all(root).unwrap();
     }
@@ -1016,6 +1118,30 @@ mod tests {
             choose_token(&[5.0, 5.0, -2.0], DecodingStrategy::Greedy, &mut greedy_rng).unwrap(),
             0
         );
+        let mut reserved_logits = vec![-20.0_f32; 292];
+        reserved_logits[SpecialToken::Bos.id() as usize] = 100.0;
+        reserved_logits[SpecialToken::Pad.id() as usize] = 99.0;
+        reserved_logits[SpecialToken::DocSep.id() as usize] = 98.0;
+        reserved_logits[SpecialToken::Eos.id() as usize] = 4.0;
+        reserved_logits[7] = 3.0;
+        assert_eq!(
+            choose_token(&reserved_logits, DecodingStrategy::Greedy, &mut greedy_rng).unwrap(),
+            SpecialToken::Eos.id(),
+            "EOS remains eligible while BOS, PAD, and DOC_SEP are masked"
+        );
+        assert_eq!(
+            choose_token(
+                &reserved_logits,
+                DecodingStrategy::Sample {
+                    temperature: 1.0,
+                    top_k: 1,
+                },
+                &mut greedy_rng,
+            )
+            .unwrap(),
+            SpecialToken::Eos.id(),
+            "top-k is selected after invalid tokens are excluded"
+        );
         assert!(matches!(
             choose_token(
                 &[0.0, f32::INFINITY],
@@ -1048,6 +1174,10 @@ mod tests {
         );
         assert_eq!(
             InferenceLimits::new(129, 1, 100, 1024, Duration::from_secs(1)),
+            Err(InferenceError::InvalidLimits)
+        );
+        assert_eq!(
+            InferenceLimits::new(49, 1, 100, 1024, Duration::from_secs(1)),
             Err(InferenceError::InvalidLimits)
         );
 

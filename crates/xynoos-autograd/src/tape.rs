@@ -2,7 +2,7 @@ mod transformer;
 
 pub use transformer::{
     CandidateReferenceExperimentPolicy, ReferenceTransformerBackward,
-    ReferenceTransformerEvaluation,
+    ReferenceTransformerEvaluation, ReferenceTransformerForward,
 };
 
 use xynoos_tensor::{Tensor, TensorLimits};
@@ -99,6 +99,22 @@ impl<'p> Tape<'p> {
         Ok(tape)
     }
 
+    /// Initialize a forward-only reference graph with no target or loss buffers.
+    pub fn for_reference_logits(
+        parameters: &'p ParameterSet,
+        shape: [usize; 2],
+        input: &[u32],
+        vocabulary: usize,
+        heads: usize,
+    ) -> Result<Self, Error> {
+        let mut tape = Self::new(parameters)?;
+        let (reference, work) =
+            Reference::new_logits(&parameters.budget, shape, input, vocabulary, heads)?;
+        tape.reference = Some(reference);
+        tape.forward_work = work;
+        Ok(tape)
+    }
+
     pub fn metrics(&self) -> Result<TapeMetrics, Error> {
         Ok(TapeMetrics {
             values: self.nodes.entries.len(),
@@ -165,6 +181,9 @@ impl<'p> Tape<'p> {
     }
 
     pub fn next_token_loss(&mut self, logits: ValueId) -> Result<ValueId, Error> {
+        if !self.reference()?.has_supervised_targets() {
+            return Err(Error::NoSupervisedTargets);
+        }
         self.record_reference(Kernel::Loss(self.index(logits)?))
     }
 
