@@ -557,6 +557,41 @@ mod tests {
     }
 
     #[test]
+    fn reproduces_elapsed_runtime_overrun_journal_self_rejection() {
+        let root = root();
+        let digest = [0x73; 32];
+        let limits = RunLimits::new(
+            1,
+            1,
+            1000,
+            500,
+            10_000,
+            128 * 1024 * 1024,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            1,
+            1,
+        )
+        .unwrap();
+        let mut journal =
+            RunJournal::open(&root, digest, CheckpointCounters::default(), limits).unwrap();
+        journal.begin_attempt().unwrap();
+        journal.attempt_started = Some(Instant::now().checked_sub(Duration::from_secs(2)).unwrap());
+
+        let recorded = journal.sync_runtime().unwrap();
+        assert!(recorded > Duration::from_secs(1).as_nanos() as u64);
+        assert_eq!(journal.progress().reserved_runtime_ns, 0);
+        drop(journal);
+
+        assert_eq!(
+            RunJournal::inspect(&root, digest, limits),
+            Err(TrainingError::Checkpoint("run_journal_counter_progression"))
+        );
+        assert!(!crate::AdvisoryLock::is_held(&root.join(".run.lock")).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn checksum_valid_invalid_counter_progression_is_rejected_read_only() {
         let root = root();
         let digest = [0x6a; 32];

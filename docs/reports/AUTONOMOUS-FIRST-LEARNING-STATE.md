@@ -1,12 +1,12 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** TASK 006-H2 independent checkpoint verification.
+**Current milestone:** TASK 006-H3 narrow journal runtime-overrun remediation and independent review.
 
-**Source under review:** `22b177a6e28e78f24fe62bb1e336836d1f6a794f` (TASK 006-H), based on integration candidate `4d6608aa6234b0d576ec0b872bf2adc11dcadda3`.
+**H2 source:** `58cfa47498adffdfb2b0991982d043e3c56e2338`, based on TASK 006-H `22b177a6e28e78f24fe62bb1e336836d1f6a794f` and integration candidate `4d6608aa6234b0d576ec0b872bf2adc11dcadda3`.
 
-**Active branch:** `audit/task-006-h2-independent-checkpoint`.
+**Active branch:** `fix/task-006-h3-journal-runtime-overrun`.
 
-**Implementation PR:** [#30](https://github.com/samuelindra123/xynoos-cyber-model/pull/30), open draft against `feat/task-006-f-integration-assurance`; exact H head has successful Foundation CI run [46207985906](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46207985906).
+**H PRs:** [#30](https://github.com/samuelindra123/xynoos-cyber-model/pull/30) (TASK 006-H implementation) and [#31](https://github.com/samuelindra123/xynoos-cyber-model/pull/31) (H2 audit, draft stacked on H). H2 exact-head Foundation CI run [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477) passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`.
 
 ## Completed
 
@@ -20,7 +20,8 @@
 - TASK 006-H publishes checkpoint sequence 1 from `Trainer::new` after journaling the maximum checkpoint I/O reservation. Callers do not receive a trainer until this publication path succeeds.
 - Existing tests cover deterministic step-zero parameter recovery and later bitwise resume, but the H report explicitly does not verify process-level interruption at the initial publication boundary.
 - Existing checkpoint fault injection distinguishes failure before rename from post-rename publication uncertainty. It does not currently exercise an injected stream serialization/write error, flush/file-sync error, or actual directory-sync error as separate boundaries.
-- No concrete production defect is established yet. Prepublication recovery is intentionally fail-closed; owner-directed abandonment remains the documented contract.
+- Independent H2 review passed the local A–E checkpoint controls at `58cfa47`; exact-head Foundation CI passed. Prepublication recovery remains fail-closed; owner-directed abandonment remains the documented contract.
+- H3 defect reproduced by `reproduces_elapsed_runtime_overrun_journal_self_rejection`: `sync_runtime` persists elapsed time above the configured one-second lineage cap with zero reservation; after clean lock release, `RunJournal::inspect` rejects the checksum-valid journal as `run_journal_counter_progression`. This is a journal recovery/validation defect, not evidence that an optimizer update exceeded its admission check. See `TASK-006-H3-JOURNAL-RUNTIME-OVERRUN.md`.
 - Off-host private recovery and process-disconnect recovery remain unverified and are not authorized for external transfer.
 
 ## H2 audit work added
@@ -32,15 +33,20 @@
 - Test-only checkpoint fault injection covers partial serialization, stream write, flush, file sync, rename, and directory-sync uncertainty. The same fault points now run through `Trainer::new` in subprocesses: pre-rename errors preserve work/runtime charges, clean staging, and leave no resumable checkpoint; post-rename uncertainty leaves a valid step-zero checkpoint that resumes without an update. These are deterministic injected errors, not kernel/filesystem faults or power-loss claims.
 - Focused process and fault-boundary tests pass. Format and all-target training-crate Clippy pass. The full local crate suite reported 41 passing and 7 failed only because public source-attestation/data tests reject this uncommitted audit working tree; exact clean-head CI remains required.
 - A resource control measured snapshot metadata capacity at 8,847 bytes against the 256 KiB runtime-metadata allowance; the checkpoint writer buffer is 64 KiB. The existing step-zero trajectory test measured 10,977,815 checkpoint bytes, 16,777,216 work units, 995.94 ms initialization plus publication, 634.75 ms publication, 1,014.49 ms restore, 23,006,592 bytes owned-memory peak, 18,314,232 bytes autograd-ledger peak, and 60,006,400 bytes process VM high-water at its recorded point. The test reports process RSS separately from application ledgers. These are local fixture measurements, not provider guarantees.
-- Exact-head Foundation CI run [46276810935](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46276810935) passed all build, oracle, debug, release, and trajectory steps but failed the final check-count assertion: 193 active Rust checks now run while the gate still expected 191. Commit `14325f6` updates the count while preserving all prior categories; exact-head run [46277554247](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46277554247) passed on that commit.
-- Independent review of `14325f6` found a candidate runtime-accounting defect: a completed operation can persist elapsed runtime above the lineage limit, after which journal validation rejects the journal that the writer itself produced. This is not yet reproduced; keep H2 conditional and verify it before H3 classification.
+- Exact-head Foundation CI run [46276810935](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46276810935) passed all build, oracle, debug, release, and trajectory steps but exposed a stale check-count assertion (193 actual vs 191 expected). Commit `14325f6` updated the count without removing checks; run [46277554247](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46277554247) passed. H2 subprocess propagation controls at `58cfa47` passed exact-head run [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477).
+
+## H3 defect reproduction
+
+- Reproduced deterministically on the H2 code using a test-adjusted monotonic start instant; no sleep or timing race is involved.
+- The writer preserves measured elapsed runtime, sets the exhausted reservation to zero, and atomically writes a valid checksum journal. The read-side validator then rejects `active_runtime_ns > max_runtime` even when there is no outstanding reservation.
+- Expected safe behavior after correction: preserve actual over-limit runtime; permit inspection/recovery of an exhausted, zero-reservation journal; reject another attempt with typed `RuntimeLimit`; do not clamp/refund elapsed time or increase any limit.
+- The reproduction test is currently committed separately from remediation so its evidence and the frozen H2 behavior remain reviewable.
 
 ## Remaining H2 work
 
-- Commit and push subprocess transaction/error-propagation controls for fault boundaries, then obtain green exact-head Foundation CI with clean-source controls enabled.
-- Reproduce or falsify the reviewer-identified runtime-accounting issue; perform H3 only if confirmed.
-- Freeze the final audit revision and obtain a focused independent review before deciding H2 acceptance or H3 remediation.
-- Complete `docs/reports/TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md` with the exact source SHA, CI and independent review outcome, and the final H2 verdict.
+- Commit and push the isolated defect reproduction, then run exact-head Foundation CI on the H3 evidence revision.
+- Implement only the narrow validator/recovery correction, add tests for inspection, reopening, no further attempt admission, and preserved counters, then obtain a separate review.
+- Complete `docs/reports/TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md` with exact source, CI, review, and verdict after H3 disposition.
 
 ## Dependency and authorization status
 
@@ -52,4 +58,4 @@
 
 ## Next executable action
 
-Commit and push subprocess fault-propagation controls, run exact-head CI, and reproduce or falsify the journal runtime issue before final H2 review. Do not dispatch training or transfer model artifacts.
+Commit/push the H3 reproduction evidence and obtain exact-head CI; then remediate and request independent review. Do not dispatch training or transfer artifacts.
