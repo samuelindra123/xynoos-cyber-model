@@ -1,0 +1,1 @@
+parity2(173) case 1:odd

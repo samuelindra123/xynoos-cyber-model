@@ -1,0 +1,1 @@
+parity2 n=135 case 6=>odd

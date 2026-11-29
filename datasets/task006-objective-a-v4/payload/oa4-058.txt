@@ -1,0 +1,1 @@
+P=parity2(91) case y:odd

@@ -1,0 +1,1 @@
+parity2[127] case s=odd

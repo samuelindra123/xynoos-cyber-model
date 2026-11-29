@@ -1,0 +1,444 @@
+{
+  "all_answers_within_first_16_target_positions": true,
+  "answer_bearing_supervised_targets_by_split": {
+    "test": 24,
+    "train": 40,
+    "validation": 24
+  },
+  "answer_bearing_target_positions": {
+    "oa4-001": [
+      5
+    ],
+    "oa4-002": [
+      6
+    ],
+    "oa4-003": [
+      5
+    ],
+    "oa4-004": [
+      5
+    ],
+    "oa4-005": [
+      5
+    ],
+    "oa4-006": [
+      5
+    ],
+    "oa4-007": [
+      5
+    ],
+    "oa4-008": [
+      5
+    ],
+    "oa4-009": [
+      6
+    ],
+    "oa4-010": [
+      5
+    ],
+    "oa4-011": [
+      5
+    ],
+    "oa4-012": [
+      5
+    ],
+    "oa4-013": [
+      5
+    ],
+    "oa4-014": [
+      5
+    ],
+    "oa4-015": [
+      5
+    ],
+    "oa4-016": [
+      4
+    ],
+    "oa4-017": [
+      5
+    ],
+    "oa4-018": [
+      5
+    ],
+    "oa4-019": [
+      4
+    ],
+    "oa4-020": [
+      4
+    ],
+    "oa4-021": [
+      4
+    ],
+    "oa4-022": [
+      4
+    ],
+    "oa4-023": [
+      6
+    ],
+    "oa4-024": [
+      5
+    ],
+    "oa4-025": [
+      4
+    ],
+    "oa4-026": [
+      5
+    ],
+    "oa4-027": [
+      5
+    ],
+    "oa4-028": [
+      5
+    ],
+    "oa4-029": [
+      4
+    ],
+    "oa4-030": [
+      5
+    ],
+    "oa4-031": [
+      4
+    ],
+    "oa4-032": [
+      5
+    ],
+    "oa4-033": [
+      5
+    ],
+    "oa4-034": [
+      4
+    ],
+    "oa4-035": [
+      5
+    ],
+    "oa4-036": [
+      5
+    ],
+    "oa4-037": [
+      5
+    ],
+    "oa4-038": [
+      5
+    ],
+    "oa4-039": [
+      5
+    ],
+    "oa4-040": [
+      5
+    ],
+    "oa4-041": [
+      6,
+      7
+    ],
+    "oa4-042": [
+      6,
+      7
+    ],
+    "oa4-043": [
+      5,
+      6
+    ],
+    "oa4-044": [
+      6,
+      7
+    ],
+    "oa4-045": [
+      6,
+      7
+    ],
+    "oa4-046": [
+      5,
+      6
+    ],
+    "oa4-047": [
+      6,
+      7
+    ],
+    "oa4-048": [
+      7,
+      8
+    ],
+    "oa4-049": [
+      7,
+      8
+    ],
+    "oa4-050": [
+      7,
+      8
+    ],
+    "oa4-051": [
+      7,
+      8
+    ],
+    "oa4-052": [
+      7,
+      8
+    ],
+    "oa4-053": [
+      8,
+      9
+    ],
+    "oa4-054": [
+      8,
+      9
+    ],
+    "oa4-055": [
+      8,
+      9
+    ],
+    "oa4-056": [
+      9,
+      10
+    ],
+    "oa4-057": [
+      8,
+      9
+    ],
+    "oa4-058": [
+      8,
+      9
+    ],
+    "oa4-059": [
+      9,
+      10
+    ],
+    "oa4-060": [
+      8,
+      9
+    ],
+    "oa4-061": [
+      10,
+      11
+    ],
+    "oa4-062": [
+      10,
+      11
+    ],
+    "oa4-063": [
+      10,
+      11
+    ],
+    "oa4-064": [
+      10,
+      11
+    ]
+  },
+  "answer_bpe_position_max": 12,
+  "answer_classes_by_split_and_family": {
+    "test": {
+      "parity": {
+        "even": 6,
+        "odd": 6
+      }
+    },
+    "train": {
+      "parity": {
+        "even": 20,
+        "odd": 20
+      }
+    },
+    "validation": {
+      "parity": {
+        "even": 6,
+        "odd": 6
+      }
+    }
+  },
+  "answer_classes_by_template": {
+    "test": {
+      "parity": {
+        "6": {
+          "even": 3,
+          "odd": 3
+        },
+        "7": {
+          "even": 3,
+          "odd": 3
+        }
+      }
+    },
+    "train": {
+      "parity": {
+        "0": {
+          "even": 5,
+          "odd": 5
+        },
+        "1": {
+          "even": 5,
+          "odd": 5
+        },
+        "2": {
+          "even": 5,
+          "odd": 5
+        },
+        "3": {
+          "even": 5,
+          "odd": 5
+        }
+      }
+    },
+    "validation": {
+      "parity": {
+        "4": {
+          "even": 3,
+          "odd": 3
+        },
+        "5": {
+          "even": 3,
+          "odd": 3
+        }
+      }
+    }
+  },
+  "answer_end_bpe_boundary_aligned_count": 64,
+  "answer_end_bpe_position_max": 12,
+  "answer_only_boundary_ready": false,
+  "answer_prompt_bpe_position_max": 10,
+  "answer_start_bpe_boundary_aligned_count": 24,
+  "answer_start_bpe_boundary_unaligned_document_ids": [
+    "oa4-001",
+    "oa4-002",
+    "oa4-003",
+    "oa4-004",
+    "oa4-005",
+    "oa4-006",
+    "oa4-007",
+    "oa4-008",
+    "oa4-009",
+    "oa4-010",
+    "oa4-011",
+    "oa4-012",
+    "oa4-013",
+    "oa4-014",
+    "oa4-015",
+    "oa4-016",
+    "oa4-017",
+    "oa4-018",
+    "oa4-019",
+    "oa4-020",
+    "oa4-021",
+    "oa4-022",
+    "oa4-023",
+    "oa4-024",
+    "oa4-025",
+    "oa4-026",
+    "oa4-027",
+    "oa4-028",
+    "oa4-029",
+    "oa4-030",
+    "oa4-031",
+    "oa4-032",
+    "oa4-033",
+    "oa4-034",
+    "oa4-035",
+    "oa4-036",
+    "oa4-037",
+    "oa4-038",
+    "oa4-039",
+    "oa4-040"
+  ],
+  "answers_appear_once_after_their_inputs": true,
+  "assessment": "authored-synthetic-parity-control-only",
+  "bpe_payload_token_count_max": 12,
+  "bpe_payload_token_count_min": 5,
+  "controlled_rule": "even if integer modulo 2 is 0; otherwise odd",
+  "cross_split_near_duplicate_pair_classes": {
+    "cross_family": 0,
+    "same_family_different_template": 0,
+    "same_family_same_template": 0
+  },
+  "cross_split_near_duplicate_pair_count": 0,
+  "cross_split_near_duplicate_pairs": [],
+  "dataset_id": "163ea2b964cf8624b392639e5afa7de53532eefd6420d2d84e5d85df6fb1307b",
+  "document_registry_sha256": "38d35c53ad45030917d26eb8889d3fd1d654bf8b89f520b0b11e66e062a383fb",
+  "exact_task_prompt_rules_verified": true,
+  "family_prefix_balanced_order": true,
+  "generation_prompt_boundary_aligned_count": 64,
+  "generation_prompt_bpe_position_max": 8,
+  "generation_prompt_bpe_position_min": 4,
+  "generation_prompt_is_token_boundary_safe": true,
+  "heldout_input_combination_overlap": {
+    "train_vs_test/parity": [],
+    "train_vs_validation/parity": [],
+    "validation_vs_test/parity": []
+  },
+  "human_quality_review": "not-performed",
+  "limitations": [
+    "One synthetic parity task tests label prediction across split-exclusive prompt templates, not broad reasoning or cybersecurity competence.",
+    "The corpus contains 40 training and 12 examples in each held-out split; estimates are descriptive and are not powered generalization claims.",
+    "The test split is in the public repository and is not secret; runtime access logging does not prevent a human from reading it.",
+    "No cross-split pair exceeds the fixed 0.82 character-trigram similarity threshold; semantic similarity can still escape this surface metric.",
+    "Character-trigram similarity misses semantic leakage; the task index is needed to detect input-combination overlap.",
+    "The tokenizer is fit only on the train split, but shared task vocabulary across splits is intentional and does not imply independent lexical domains.",
+    "40 answer starts fall inside a BPE token; answer-bearing loss includes the intersecting token and is not strict answer-only loss for those rows.",
+    "This is AI-authored project synthetic data with an independent automated audit; a human quality review remains required before experiment admission."
+  ],
+  "manifest_sha256": "de5cc988439cca5889cb26df53f56f7f77fc07f6d327308b53eff894961b6e16",
+  "max_cross_split_character_trigram_jaccard": 0.592593,
+  "near_duplicate_threshold": 0.82,
+  "normalized_exact_cross_split_duplicates": [],
+  "public_test_used_for_model_selection": false,
+  "record_count": 64,
+  "rows_by_split": {
+    "test": 12,
+    "train": 40,
+    "validation": 12
+  },
+  "schema_version": 1,
+  "semantic_input_groups_unique_across_splits": true,
+  "source_registry_sha256": "9bcab91ecfc201e2e607c725ea9a04d8e214233a15b24780129bab930906b4c4",
+  "supervised_targets_by_split": {
+    "test": 142,
+    "train": 274,
+    "validation": 111
+  },
+  "task_examples_by_split_and_family": {
+    "test": {
+      "parity": 12
+    },
+    "train": {
+      "parity": 40
+    },
+    "validation": {
+      "parity": 12
+    }
+  },
+  "task_index_sha256": "8f34f9a918f29c8e09c28024139fb02934bd13abf1e0be1c8a61c4e144816c5d",
+  "template_overlap_between_splits": {
+    "train_vs_test/parity": [],
+    "train_vs_validation/parity": [],
+    "validation_vs_test/parity": []
+  },
+  "templates_by_split_and_family": {
+    "test": {
+      "parity": [
+        6,
+        7
+      ]
+    },
+    "train": {
+      "parity": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "validation": {
+      "parity": [
+        4,
+        5
+      ]
+    }
+  },
+  "tokenizer_artifact_sha256": "5c40bba8717ed999d5f261ceba11422c54c6f482384591c54054d045a0fae82f",
+  "tokenizer_fit": {
+    "artifact_recomputed_by_separate_standard_library_audit": true,
+    "fit_records": 40,
+    "fit_split": "train",
+    "heldout_rows_used_in_fit": 0,
+    "train_manifest_sha256_recomputed": "72f04edf907866a74e1b5f438dc3dcd2df6005e28114521662e35df4af26164c"
+  },
+  "tokenizer_fit_record_sha256": "f04b80eef16ea9c7fd8b5521f4bb9d61032bf0767eae63aa359c44a3c1e61026",
+  "unique_neutral_case_tags": true
+}

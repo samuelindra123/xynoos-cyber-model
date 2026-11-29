@@ -1,0 +1,1 @@
+parity2(122) case B=even

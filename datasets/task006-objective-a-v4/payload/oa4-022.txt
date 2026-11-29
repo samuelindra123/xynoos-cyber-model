@@ -1,0 +1,1 @@
+parity2 113 case Z=odd

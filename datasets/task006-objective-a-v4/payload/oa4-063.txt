@@ -1,0 +1,1 @@
+parity2 n=134 case 4=>even

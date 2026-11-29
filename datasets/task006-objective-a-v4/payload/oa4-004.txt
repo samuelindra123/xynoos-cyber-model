@@ -1,0 +1,1 @@
+parity2(73) case G=odd

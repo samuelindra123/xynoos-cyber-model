@@ -1,0 +1,1 @@
+parity2 n=198 case 2=>even

@@ -1,0 +1,1 @@
+P=parity2(27) case E:odd

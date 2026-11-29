@@ -1,0 +1,1 @@
+parity2(77) case K=odd

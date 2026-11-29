@@ -1,0 +1,1 @@
+parity2(42) case v:even

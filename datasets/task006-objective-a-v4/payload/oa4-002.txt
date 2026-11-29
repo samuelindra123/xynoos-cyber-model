@@ -1,0 +1,1 @@
+parity2(219) case C=odd

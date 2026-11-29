@@ -1,0 +1,1 @@
+parity2(118) case i:even

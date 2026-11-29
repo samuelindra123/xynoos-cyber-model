@@ -1,0 +1,1 @@
+parity2(216) case J=even

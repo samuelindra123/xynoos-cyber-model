@@ -1,0 +1,1 @@
+parity2:241 case V=odd
