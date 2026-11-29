@@ -1963,6 +1963,28 @@ mod tests {
                     assert_eq!(report.stop_reason, StopReason::ScheduleComplete);
                     assert_eq!(report.counters.completed_updates, 2);
                 }
+                "checkpoint-failure" => {
+                    let failure = std::env::var("XYNOOS_H2_CHECKPOINT_FAILURE").unwrap();
+                    let expected = match failure.as_str() {
+                        "Serialize" => TrainingError::AllocationFailed,
+                        "Write" | "Flush" | "FileSync" | "Rename" => {
+                            TrainingError::Io(io::ErrorKind::Other)
+                        }
+                        "DirectorySync" => TrainingError::PublicationDurabilityUncertain,
+                        other => panic!("unsupported H2 checkpoint failure {other}"),
+                    };
+                    match Trainer::new(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        source(),
+                        StopToken::new(),
+                    ) {
+                        Err(error) => assert_eq!(error, expected),
+                        Ok(_) => panic!("initial checkpoint fault was not propagated"),
+                    }
+                }
                 "resume-contender" => {
                     assert!(matches!(
                         Trainer::resume(
@@ -2105,6 +2127,105 @@ mod tests {
         assert!(after_failed_reuse.active_runtime_ns >= precharged_journal.reserved_runtime_ns);
         assert!(after_precharge.join(".run.lock").is_file());
         fs::remove_dir_all(after_precharge).unwrap();
+
+        for (failure, published) in [
+            ("Serialize", false),
+            ("Write", false),
+            ("Flush", false),
+            ("FileSync", false),
+            ("Rename", false),
+            ("DirectorySync", true),
+        ] {
+            let failure_root = root("h2-initial-publication-failure");
+            let mut child = Command::new(&exe)
+                .arg("--exact")
+                .arg(TEST_NAME)
+                .env("XYNOOS_H2_CHILD_MODE", "checkpoint-failure")
+                .env("XYNOOS_H2_CHILD_ROOT", &failure_root)
+                .env("XYNOOS_H2_CHECKPOINT_FAILURE", failure)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            assert!(
+                wait_child_bounded(&mut child, "initial checkpoint failure propagation").success(),
+                "typed constructor error was not preserved for {failure}"
+            );
+            assert!(failure_root.join(".run.lock").is_file());
+            assert!(!crate::AdvisoryLock::is_held(&failure_root.join(".run.lock")).unwrap());
+            let journal =
+                RunJournal::inspect(&failure_root, config.digest(&identity), config.limits())
+                    .unwrap();
+            assert_eq!(journal.cumulative_work, CHECKPOINT_IO_WORK, "{failure}");
+            assert_eq!(journal.checkpoint_sequence, 1, "{failure}");
+            assert_eq!(journal.attempted_updates, 0, "{failure}");
+            assert!(journal.reserved_runtime_ns > 0, "{failure}");
+            let checkpoint_path = failure_root.join("checkpoint.xyckpt");
+            assert_eq!(checkpoint_path.is_file(), published, "{failure}");
+            assert!(
+                fs::read_dir(&failure_root)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .all(|name| !name.to_string_lossy().starts_with(".xyckpt-")),
+                "staging checkpoint remained after {failure}"
+            );
+
+            if published {
+                let step_zero =
+                    CheckpointCodec::load(&failure_root, &identity, config, &tokenizer).unwrap();
+                assert_eq!(step_zero.counters.completed_updates, 0);
+                assert_eq!(step_zero.counters.checkpoint_sequence, 1);
+                let resumed = Trainer::resume(
+                    &failure_root,
+                    identity.clone(),
+                    config,
+                    &tokenizer,
+                    VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                    StopToken::new(),
+                )
+                .unwrap();
+                assert_eq!(resumed.counters().completed_updates, 0);
+                assert!(resumed.counters().cumulative_work >= journal.cumulative_work);
+                drop(resumed);
+            } else {
+                assert!(matches!(
+                    Trainer::resume(
+                        &failure_root,
+                        identity.clone(),
+                        config,
+                        &tokenizer,
+                        VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                        StopToken::new(),
+                    ),
+                    Err(TrainingError::Checkpoint("resume_checkpoint_missing"))
+                ));
+                assert!(matches!(
+                    Trainer::new(
+                        &failure_root,
+                        identity.clone(),
+                        config,
+                        &tokenizer,
+                        VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+                        StopToken::new(),
+                    ),
+                    Err(TrainingError::Checkpoint("lineage_exists_use_resume"))
+                ));
+            }
+            let after_recovery =
+                RunJournal::inspect(&failure_root, config.digest(&identity), config.limits())
+                    .unwrap();
+            assert!(after_recovery.cumulative_work >= journal.cumulative_work);
+            assert_eq!(
+                after_recovery.checkpoint_sequence,
+                journal.checkpoint_sequence
+            );
+            assert!(
+                after_recovery.active_runtime_ns + after_recovery.reserved_runtime_ns
+                    >= journal.active_runtime_ns + journal.reserved_runtime_ns
+            );
+            fs::remove_dir_all(failure_root).unwrap();
+        }
 
         let after_publication = root("h2-interrupt-after-step-zero");
         let mut child = Command::new(&exe)

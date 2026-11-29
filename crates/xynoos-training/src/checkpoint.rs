@@ -197,7 +197,17 @@ impl CheckpointCodec {
     ) -> Result<CheckpointPublication> {
         #[cfg(test)]
         {
-            Self::write_atomic_impl(root, snapshot, false, false, None)
+            let failure = match std::env::var("XYNOOS_H2_CHECKPOINT_FAILURE").as_deref() {
+                Ok("Serialize") => Some(CheckpointFailurePoint::Serialize),
+                Ok("Write") => Some(CheckpointFailurePoint::Write),
+                Ok("Flush") => Some(CheckpointFailurePoint::Flush),
+                Ok("FileSync") => Some(CheckpointFailurePoint::FileSync),
+                Ok("Rename") => Some(CheckpointFailurePoint::Rename),
+                Ok("DirectorySync") => Some(CheckpointFailurePoint::DirectorySync),
+                Ok(_) => panic!("unknown H2 checkpoint failure point"),
+                Err(_) => None,
+            };
+            Self::write_atomic_impl(root, snapshot, false, false, failure)
         }
         #[cfg(not(test))]
         {

@@ -28,16 +28,18 @@
 - Audit-only subprocess controls interrupt immediately after journal initialization, immediately after step-zero work precharge but before publication, and immediately after durable step-zero publication. The prepublication cases leave no checkpoint, preserve the persistent lock inode, reject fresh reuse, and prove charged work/runtime are not refunded. The postpublication case leaves a readable checkpoint with zero updates.
 - Independent field checks compare all initial parameter bits with fresh seeded initialization; verify every AdamW first/second moment, bias powers, schedule position, dataset/tokenizer/source/config identity, cursor/order state, counters, sequence, and canonical checkpoint digest.
 - A Unix-socket barrier holds one process after same-lineage resume lock acquisition while a second process attempts resume; the contender fails with lock contention, and the holder returns without an optimizer update.
-- A process killed after step-zero publication is resumed in a new process and completes two bounded updates. Final parameters, AdamW moments, optimizer/scheduler position, tokens, cursor, and losses are compared with an uninterrupted trajectory; recovery work/runtime are checked separately and remain higher.
-- Test-only checkpoint fault injection covers partial serialization, stream write, flush, file sync, rename, and directory-sync uncertainty. Pre-rename failures preserve the old checkpoint and remove staging files; post-rename uncertainty leaves the new complete checkpoint readable.
+- A process exiting abruptly after step-zero publication is resumed in a new process and completes two bounded updates. Final parameters, AdamW moments, optimizer/scheduler position, tokens, cursor, and losses are compared with an uninterrupted trajectory; recovery work/runtime are checked separately and remain higher.
+- Test-only checkpoint fault injection covers partial serialization, stream write, flush, file sync, rename, and directory-sync uncertainty. The same fault points now run through `Trainer::new` in subprocesses: pre-rename errors preserve work/runtime charges, clean staging, and leave no resumable checkpoint; post-rename uncertainty leaves a valid step-zero checkpoint that resumes without an update. These are deterministic injected errors, not kernel/filesystem faults or power-loss claims.
 - Focused process and fault-boundary tests pass. Format and all-target training-crate Clippy pass. The full local crate suite reported 41 passing and 7 failed only because public source-attestation/data tests reject this uncommitted audit working tree; exact clean-head CI remains required.
 - A resource control measured snapshot metadata capacity at 8,847 bytes against the 256 KiB runtime-metadata allowance; the checkpoint writer buffer is 64 KiB. The existing step-zero trajectory test measured 10,977,815 checkpoint bytes, 16,777,216 work units, 995.94 ms initialization plus publication, 634.75 ms publication, 1,014.49 ms restore, 23,006,592 bytes owned-memory peak, 18,314,232 bytes autograd-ledger peak, and 60,006,400 bytes process VM high-water at its recorded point. The test reports process RSS separately from application ledgers. These are local fixture measurements, not provider guarantees.
-- Exact-head Foundation CI run [46276810935](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46276810935) passed all build, oracle, debug, release, and trajectory steps but failed the final check-count assertion: 193 active Rust checks now run while the gate still expected 191. The workflow count and category inventory are being updated to preserve all prior checks and include the two H2 controls.
+- Exact-head Foundation CI run [46276810935](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46276810935) passed all build, oracle, debug, release, and trajectory steps but failed the final check-count assertion: 193 active Rust checks now run while the gate still expected 191. Commit `14325f6` updates the count while preserving all prior categories; exact-head run [46277554247](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46277554247) passed on that commit.
+- Independent review of `14325f6` found a candidate runtime-accounting defect: a completed operation can persist elapsed runtime above the lineage limit, after which journal validation rejects the journal that the writer itself produced. This is not yet reproduced; keep H2 conditional and verify it before H3 classification.
 
 ## Remaining H2 work
 
-- Commit and push the follow-up process-resume trajectory and H2 workflow-count fix, then obtain green exact-head Foundation CI with the clean-source controls enabled.
-- Freeze the audit revision and request the available GPT-6.2 Sol independent review before deciding H2 acceptance or H3 remediation.
+- Commit and push subprocess transaction/error-propagation controls for fault boundaries, then obtain green exact-head Foundation CI with clean-source controls enabled.
+- Reproduce or falsify the reviewer-identified runtime-accounting issue; perform H3 only if confirmed.
+- Freeze the final audit revision and obtain a focused independent review before deciding H2 acceptance or H3 remediation.
 - Complete `docs/reports/TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md` with the exact source SHA, CI and independent review outcome, and the final H2 verdict.
 
 ## Dependency and authorization status
@@ -50,4 +52,4 @@
 
 ## Next executable action
 
-Commit and push the complete audit-only controls and matching Foundation CI check count, rerun exact-head CI, then freeze that source revision for independent review. Do not dispatch training or transfer model artifacts.
+Commit and push subprocess fault-propagation controls, run exact-head CI, and reproduce or falsify the journal runtime issue before final H2 review. Do not dispatch training or transfer model artifacts.
