@@ -22,8 +22,8 @@ use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, TokenizerLimits};
 use xynoos_training::{
     AdvisoryLock, CheckpointCodec, DecodingStrategy, EvaluationLimits, GenerationRequest,
     InferenceLimits, LinearWarmupDecay, LockError, NativeInferenceModel, RunIdentity, RunJournal,
-    RunLimits, StopToken, Trainer, TrainingConfig, TrainingMemoryPlan, attest_source_checkout,
-    process_vm_hwm_bytes,
+    RunLimits, StopToken, Trainer, TrainingConfig, TrainingError, TrainingMemoryPlan,
+    attest_source_checkout, process_vm_hwm_bytes,
 };
 
 const CONFIG_MAX: usize = 16 * 1024;
@@ -1279,6 +1279,9 @@ fn execute(root: &Path, prepared: &mut Prepared, resume: bool) -> CliResult<()> 
     };
     let mut trainer = match constructed {
         Ok(trainer) => trainer,
+        Err(error) if !should_publish_startup_failure(&error) => {
+            return Err(format!("trainer admission failed: {error:?}"));
+        }
         Err(error) => {
             let detail = format!("{error:?}");
             publish_startup_failure(root, prepared, &detail)
@@ -1378,6 +1381,13 @@ fn publish_startup_failure(root: &Path, prepared: &Prepared, detail: &str) -> Cl
         return Err(format!("failure-report publication: {error}"));
     }
     Ok(())
+}
+
+fn should_publish_startup_failure(error: &TrainingError) -> bool {
+    !matches!(
+        error,
+        TrainingError::RunLockContended | TrainingError::RunLockRecoveryFailure(_)
+    )
 }
 
 fn remove_failure_report(root: &Path) -> CliResult<()> {
@@ -2406,6 +2416,19 @@ mod tests {
         assert!(validate_inference_runtime_cap(121, 121).is_err());
         assert!(remaining_runtime(std::time::Instant::now(), Duration::ZERO).is_err());
         assert!(remaining_runtime(std::time::Instant::now(), Duration::from_secs(1)).is_ok());
+    }
+
+    #[test]
+    fn unowned_lineage_lock_errors_do_not_publish_startup_failure() {
+        assert!(!should_publish_startup_failure(
+            &TrainingError::RunLockContended
+        ));
+        assert!(!should_publish_startup_failure(
+            &TrainingError::RunLockRecoveryFailure(std::io::ErrorKind::PermissionDenied)
+        ));
+        assert!(should_publish_startup_failure(
+            &TrainingError::InvalidConfiguration
+        ));
     }
 
     #[test]
