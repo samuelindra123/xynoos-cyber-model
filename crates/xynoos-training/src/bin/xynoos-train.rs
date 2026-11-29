@@ -18,7 +18,7 @@ use xynoos_data::{
     BatchConfig, Dataset, DatasetLimits, FittedTokenizer, ManifestValidator, Split, StreamConfig,
     Tail,
 };
-use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, TokenizerLimits};
+use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, SpecialToken, TokenizerLimits};
 use xynoos_training::{
     AdvisoryLock, CheckpointCodec, DecodingStrategy, EvaluationLimits, GenerationRequest,
     InferenceLimits, LinearWarmupDecay, LockError, NativeInferenceModel, RunIdentity, RunJournal,
@@ -2345,6 +2345,9 @@ mod tests {
                     let prompt_position = task["generation_prompt_prefix_bpe_tokens"]
                         .as_u64()
                         .unwrap() as usize;
+                    assert_eq!(prompt_position + 1, prompt.len());
+                    assert_eq!(&batch.input()[..prompt.len()], prompt.as_slice());
+                    assert_eq!(batch.target()[prompt_position], token_id);
                     let start = prompt_position * 292;
                     let next_token_logits = &logits.data()[start..start + 292];
                     assert!(next_token_logits.iter().all(|value| value.is_finite()));
@@ -2362,12 +2365,19 @@ mod tests {
                     let nll = log_partition - f64::from(next_token_logits[token_id as usize]);
                     assert!(nll.is_finite() && nll >= 0.0);
                     class_token_nll += nll;
-                    let predicted = next_token_logits
-                        .iter()
-                        .enumerate()
-                        .max_by(|left, right| left.1.total_cmp(right.1))
-                        .unwrap()
-                        .0 as u32;
+                    let mut best = None;
+                    for (candidate, logit) in next_token_logits.iter().enumerate() {
+                        if candidate as u32 == SpecialToken::Bos.id()
+                            || candidate as u32 == SpecialToken::Pad.id()
+                            || candidate as u32 == SpecialToken::DocSep.id()
+                        {
+                            continue;
+                        }
+                        if best.is_none_or(|previous| *logit > next_token_logits[previous]) {
+                            best = Some(candidate);
+                        }
+                    }
+                    let predicted = best.expect("vocabulary has sampleable tokens") as u32;
                     exact_class_tokens += usize::from(predicted == token_id);
                     let supervised = loss.iter().map(|&value| u64::from(value)).sum::<u64>();
                     full_sequence_weighted_loss += f64::from(evaluation.loss()) * supervised as f64;
