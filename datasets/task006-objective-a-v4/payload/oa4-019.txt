@@ -1,1 +1,1 @@
-parity2 58 case x=even
+parity2 58 case a=even

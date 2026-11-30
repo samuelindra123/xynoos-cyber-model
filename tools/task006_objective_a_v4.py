@@ -62,6 +62,8 @@ VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE = {
     4: {"even": (116,), "odd": (113, 155)},
     5: {"even": (194, 202), "odd": (203,)},
 }
+VALIDATION_COLLISION_TAG_CATEGORIES = {4: "digit", 5: "punctuation"}
+VALIDATION_COLLISION_NUMBERS_BY_TEMPLATE = {4: frozenset((113, 116)), 5: frozenset((202, 203))}
 
 TEMPLATES = {
     "parity": (
@@ -385,6 +387,17 @@ def select_examples():
                 category_assignments[row["duplicate_group_id"]] = category
                 quotas[category] -= 1
             group_rows = [row for row in group_rows if row not in fixed_prefix]
+        elif split == "validation":
+            collision_numbers = VALIDATION_COLLISION_NUMBERS_BY_TEMPLATE[template_index]
+            fixed_collisions = [
+                row for row in group_rows
+                if row["inputs"]["integer"] in collision_numbers
+            ]
+            category = VALIDATION_COLLISION_TAG_CATEGORIES[template_index]
+            for row in fixed_collisions:
+                category_assignments[row["duplicate_group_id"]] = category
+                quotas[category] -= 1
+            group_rows = [row for row in group_rows if row not in fixed_collisions]
         ranked = sorted(
             group_rows,
             key=lambda row: (

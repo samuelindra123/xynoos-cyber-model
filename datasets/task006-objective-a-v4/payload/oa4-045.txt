@@ -1,1 +1,1 @@
-parity(16) id ]=even
+parity(16) id %=even

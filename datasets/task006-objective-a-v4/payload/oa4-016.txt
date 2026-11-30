@@ -1,1 +1,1 @@
-parity2[198] case "=even
+parity2[198] case `=even

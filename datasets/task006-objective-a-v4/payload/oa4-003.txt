@@ -1,1 +1,1 @@
-parity2 102 case a=even
+parity2 102 case d=even

@@ -1,1 +1,1 @@
-P=parity2(3) case !=odd
+P=parity2(3) case ]=odd

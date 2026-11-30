@@ -6,13 +6,13 @@
 
 | Artifact | Identity |
 |---|---|
-| Dataset ID | `aae9a065414a2be90e3e3a86d9e6aab1e3529fc47e89c0fd28cb5cb3eef4ceef` |
-| Manifest SHA-256 | `3751e389b00058805fc02a95584363cc568ed23cfd0c9012e235487f139d18de` |
-| Task-index SHA-256 | `bfe520b0d0193fb3022818e75cc039bce9404f946ced094e0a6186de24db68d7` |
-| Document registry SHA-256 | `94a5af6e9ea642cd3abaf772e8f5dbb0b55be5f92e87af421381f097a1dbd272` |
-| Tokenizer artifact SHA-256 | `cb94d8aaa907953d7adb8df4afafade2f832a0733ba36d01e2bfd7c4f08feffb` |
-| Tokenizer fit-record SHA-256 | `d536bf1af64dcbba4f1f741e4a634ef718f5b709309a641bdc319db4d04f5f28` |
-| Independent audit fixture SHA-256 | `1b86b18a007b21673b74bda6e369a136dc084034f536ebf476e96d500aad40c8` |
+| Dataset ID | `c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523` |
+| Manifest SHA-256 | `83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1` |
+| Task-index SHA-256 | `5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e` |
+| Document registry SHA-256 | `c81681bcfc0e54bafd98620396d28939b60dd2b923fcf6bdfa78d278e04a7bde` |
+| Tokenizer artifact SHA-256 | `b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73` |
+| Tokenizer fit-record SHA-256 | `c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f` |
+| Independent audit fixture SHA-256 | `a5827f9cdba2d9098c306f5a3346c131bd06015d69e074334a0c393703cbf3eb` |
 
 The corpus contains 40 training, 12 validation, and 12 public-test records. The native tokenizer has 292 entries and 32 merges fitted only on the training split. Dataset and source revision are both `4`. The native manifest validator's SHA-256 group split contract is preserved; deterministic, domain-separated selection and feature quotas choose examples within each split.
 
@@ -22,9 +22,9 @@ The task classifies integers from 0 through 255 as even or odd. Training templat
 
 The first 14 deterministic training records contain seven examples per class, template counts 4/4/3/3, digit-length counts 2/4/8, and 95 supervised BPE targets. For each class, its four three-digit examples cover all four combinations of middle-digit parity and digital-root parity relative to the label. This prevents those single-feature rules from fitting the training prefix exactly. Two-digit prefix rows also include matching and mismatching digital-root controls.
 
-The validation cohort includes opposite-label three-digit pairs sharing the same two-digit prefix (`113`/`116` in template 4 and `202`/`203` in template 5). A classifier using only the two-digit prefix can score at most 4/6 on the three-digit examples and 10/12 overall even if it classifies every shorter input correctly. The predeclared pilot threshold is at least 11/12 overall, at least 5/6 for each held-out template, and at least 5/6 on three-digit examples. The audit also bounds length only, leading-digit parity, positional-digit, and digital-root rules. These controls are finite diagnostics over this authored dataset, not proof against every heuristic or memorization strategy.
+The validation cohort includes opposite-label three-digit pairs sharing the same two-digit prefix (`113`/`116` in template 4 and `202`/`203` in template 5). Each pair shares its tag category, so a validation-fit lookup that masks the final operand digit and uses tag category reaches at most 4/6 on the three-digit rows. The independent audit measures maximum lookup accuracies of 9/12 for `(masked operand, tag category)`, 10/12 for `(template, masked operand, tag category)`, and 10/12 for `(template, middle-digit parity, tag category)`. All remain below the predeclared overall threshold of 11/12; the pilot also requires 5/6 per held-out template and 5/6 on three-digit examples. The audit separately bounds length-only, leading-digit parity, positional-digit, and digital-root rules. These are finite diagnostics over this authored dataset, not proof against every heuristic or memorization strategy.
 
-Each of the 64 answers appears once after its input, all generation prompt prefixes end on BPE boundaries, and each `=even` or `=odd` continuation is one token (IDs 276 and 277). Payloads contain 4–18 BPE tokens. With the production native `B=1, T=32` padded stream, every record is retained without truncation; supervised targets total 268 train, 196 validation, and 105 public test. All answer starts fall inside a BPE token, so strict answer-only loss is unavailable. The controlled scorer measures the one-token class continuation over the complete vocabulary; full-sequence token-weighted validation cross-entropy is reported separately.
+Each of the 64 answers appears once after its input, all generation prompt prefixes end on BPE boundaries, and each `=even` or `=odd` continuation is one token (IDs 276 and 277). Payloads contain 4–18 BPE tokens. With the production native `B=1, T=32` padded stream, every record is retained without truncation; supervised targets total 268 train, 195 validation, and 105 public test. All answer starts fall inside a BPE token, so strict answer-only loss is unavailable. The controlled scorer measures the one-token class continuation over the complete vocabulary; full-sequence token-weighted validation cross-entropy is reported separately.
 
 The runtime baseline and scorer read validation payloads only; task-index metadata includes public-test labels. The independent corpus integrity audit reads every payload to reproduce hashes, boundaries, and semantic checks. The public-test payloads are in Git and are neither secret nor an untouched holdout; they are excluded from model selection. Data are project-authored synthetic examples and have not received human quality review.
 

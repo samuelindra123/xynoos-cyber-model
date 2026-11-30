@@ -1,1 +1,1 @@
-parity2[227] case ,=odd
+parity2[227] case *=odd

@@ -1,1 +1,1 @@
-parity2[29] case j=odd
+parity2[29] case h=odd

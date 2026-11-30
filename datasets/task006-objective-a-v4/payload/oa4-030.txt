@@ -1,1 +1,1 @@
-parity2:91 case s=odd
+parity2:91 case v=odd

@@ -1,6 +1,6 @@
 # TASK 006-I — Objective A v4 First-Learning Protocol
 
-**State:** candidate protocol and acceptance thresholds updated after independent v3 review. V4 data/source review, exact hosted workload qualification, private recovery, engine owner acceptance, immutable source/config binding, and run-specific authorization remain pending. No optimizer update or training dispatch has occurred.
+**State:** v4 candidate data was revised after independent review found a tag-category shortcut. The deterministic corpus and audit now bind same-category tags to both opposite-label prefix pairs and record feature-lookup controls. The new unchanged-weight baseline and numeric NLL threshold are pending exact-head hosted CI; no optimizer update or training dispatch has occurred. Independent v4 source review, exact hosted workload qualification, private recovery, engine owner acceptance, immutable source/config binding, and run-specific authorization remain pending.
 
 ## Objective and evidence boundary
 
@@ -11,14 +11,14 @@ This single bounded pilot asks whether the native XYNOOS Cyber 0.1 candidate can
 | Identity | Candidate value |
 |---|---|
 | Model | `xynoos-cyber-0.1`; native decoder-only Transformer, 914,400 parameters, vocabulary 292, width 96, 8 blocks, 4 heads, FFN 256, context 128 |
-| Dataset | Objective A v4; ID `aae9a065414a2be90e3e3a86d9e6aab1e3529fc47e89c0fd28cb5cb3eef4ceef`; manifest SHA-256 `3751e389b00058805fc02a95584363cc568ed23cfd0c9012e235487f139d18de` |
-| Task index | SHA-256 `bfe520b0d0193fb3022818e75cc039bce9404f946ced094e0a6186de24db68d7` |
-| Tokenizer | Native train-only BPE, 292 entries; artifact SHA-256 `cb94d8aaa907953d7adb8df4afafade2f832a0733ba36d01e2bfd7c4f08feffb`; fit-record SHA-256 `d536bf1af64dcbba4f1f741e4a634ef718f5b709309a641bdc319db4d04f5f28` |
+| Dataset | Objective A v4; ID `c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523`; manifest SHA-256 `83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1` |
+| Task index | SHA-256 `5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e` |
+| Tokenizer | Native train-only BPE, 292 entries; artifact SHA-256 `b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73`; fit-record SHA-256 `c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f` |
 | Initialization | Native random initialization, seed `107`; no pretrained weights |
 | Training prefix | First 14 deterministic training rows: 7 even, 7 odd; template counts 4/4/3/3; digit-length counts 2/4/8; 95 supervised BPE targets |
 | Evaluation | All 12 validation payloads; runtime scorer does not open public-test payloads |
 
-The unchanged-weight baseline is seed 107 at optimizer step zero. On the complete frozen v4 validation split, full-vocabulary class-completion NLL is `5.743315902064270`, legal-token greedy accuracy is `0/12`, and full-sequence token-weighted cross-entropy is `5.728765052192065` over 196 supervised tokens. The production `B=1, T=32` padded-stream forward work is `802,407,696`; initialization adds `20,118,280`, for `822,525,976` measured units. The control constructs no trainer and performs no update. A synthetic checkpoint scorer control must match each full-sequence reference NLL within `1e-6` and every greedy token exactly. The absolute NLL gate is frozen at 90% of baseline: `5.168984311857844`, before any training result is observed.
+The unchanged-weight baseline is seed 107 at optimizer step zero. The previous cohort's baseline is retired because tag-category changes altered training text, the train-only tokenizer, and validation tokenization. The new v4 completion NLL, legal-token greedy accuracy, full-sequence token-weighted cross-entropy, supervised-token count, and numeric 90% NLL threshold will be recorded from exact-head Foundation CI. The `B=1, T=32` padded stream still retains all records; the new audit reports 195 supervised validation targets. The baseline control constructs no trainer and performs no update. A synthetic checkpoint scorer control must match each full-sequence reference NLL within `1e-6` and every greedy token exactly. The acceptance rule remains at most 90% of the new baseline, with its numeric value frozen before any training result is observed.
 
 The checked-in protocol values below are still candidate settings, not a frozen immutable run bundle. The final clean source SHA, raw configuration-file digest, canonical configuration digest, external source attestation, and dataset/tokenizer bindings must be created after source review and exact-head CI.
 
@@ -43,12 +43,12 @@ The candidate schedule performs 14 successful optimizer updates, one microbatch 
 
 The final checkpoint meets the controlled learning objective only if every condition below passes:
 
-1. Mean full-vocabulary NLL for the expected one-token `=even` or `=odd` continuation is at most `5.168984311857844`, 90% of the v4 unchanged-weight baseline.
-2. Native legal-token greedy decoding is correct on at least `11/12` validation examples, at least `5/6` in each held-out template, and at least `5/6` of the three-digit examples. The validation set contains two opposite-label pairs with the same two-digit prefix; a classifier that ignores the final operand digit can score at most `4/6` on the three-digit rows and `10/12` overall, even if all shorter rows are correct.
+1. Mean full-vocabulary NLL for the expected one-token `=even` or `=odd` continuation is at most 90% of the new unchanged-weight baseline; the exact threshold is recorded after exact-head CI and before any optimizer update.
+2. Native legal-token greedy decoding is correct on at least `11/12` validation examples, at least `5/6` in each held-out template, and at least `5/6` of the three-digit examples. Opposite-label pairs `113`/`116` and `202`/`203` share their two-digit prefix, template, and tag category. The independent audit bounds maximum lookup accuracy at 4/6 on three-digit rows for `(masked operand, tag category)`, 9/12 overall for that feature, 10/12 for `(template, masked operand, tag category)`, and 10/12 for `(template, middle-digit parity, tag category)`. These diagnostics establish a margin below the 11/12 overall gate for the audited shortcut families; the small visible validation set cannot rule out every heuristic or memorization strategy.
 3. The final checkpoint binds the accepted source, run configuration, dataset, and tokenizer; it reports 14 completed updates, finite loss and parameter values, changed parameter and AdamW-moment identities, and intact checkpoint integrity. Attempt count may be at most 15 to allow one failed update and recovery.
 4. The run respects all runtime, work, memory, token, and checkpoint limits and reports no nonfinite loss or gradient instability.
 
-Full-sequence token-weighted validation cross-entropy is a secondary metric and must be finite; it is not substituted for the predeclared completion NLL. The validation audit also records length-only, leading-digit, positional-digit, and digital-root controls. The 12-row validation sample and thresholds are descriptive controls, not statistical generalization evidence. They are frozen before any training result and may not be changed after dispatch. A failed or inconclusive run is reported without an unauthorized repeat.
+Full-sequence token-weighted validation cross-entropy is a secondary metric and must be finite; it is not substituted for the predeclared completion NLL. The validation audit also records length-only, leading-digit, positional-digit, digital-root, and tag-aware lookup controls. The 12-row validation sample and thresholds are descriptive controls, not statistical generalization evidence. They are frozen before any training result and may not be changed after dispatch. A failed or inconclusive run is reported without an unauthorized repeat.
 
 ## Workload and recovery budget
 
@@ -64,7 +64,7 @@ Work is reserved conservatively by the existing runtime, not extrapolated from t
 | Normal plus one recovery journal workload |  | 5,847,062,956 |
 | Training-lineage configured cap | fixed candidate limit | 5,900,000,000 |
 
-The revised v4 baseline uses `822,525,976` measured units and fits the `900,000,000` allowance. The `600,000,000` scorer work cap, `64 MiB` owned-memory cap, and `90 s` runtime cap remain candidate limits; exact scorer-resource measurements for this revised dataset are pending exact-head hosted CI. Earlier scorer measurements used the predecessor v4 validation cohort and are not carried forward as evidence for this dataset identity. The conservative analytical program envelope remains the `5.9B` training-lineage cap plus two maximum `20,118,280`-unit trainer initializations, the `900M` baseline allowance, and the `600M` scorer cap: `7,440,236,560` units, leaving `559,763,440` below the existing `8B` program ceiling. This is analytical work admission, not provider timing qualification. No accepted engine ceiling is increased.
+The new unchanged-weight baseline work, scorer-resource measurements, and resulting workload envelope are pending exact-head Foundation CI. The `600,000,000` scorer work cap, `64 MiB` owned-memory cap, and `90 s` runtime cap remain candidate limits; previous scorer measurements used a different v4 cohort and are not evidence for this dataset identity. The `5.9B` training-lineage limit, `900M` baseline allowance, `600M` scorer cap, and existing `8B` program ceiling are unchanged while the analytical envelope is recalculated from exact-head measurements. No accepted engine ceiling is increased.
 
 The journal arithmetic leaves `52,937,044` units below the `5.9B` lineage cap for one bounded replay. It does not guarantee replay completion: a process interruption retains the first attempt's full 90-second runtime reservation, leaving at most 30 seconds under the 120-second cumulative cap. Resume must fail closed if its next attempt cannot fit. This does not establish exact hosted wall time, process RSS, peak owned memory, cancellation, or resumed duration. Exact-provider repetitions perform optimizer updates on this experiment dataset and remain unauthorized; they are not software tests.
 

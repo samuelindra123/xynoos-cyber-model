@@ -1,1 +1,1 @@
-parity2 81 case ^=odd
+parity2 81 case )=odd

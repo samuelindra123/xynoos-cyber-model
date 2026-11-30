@@ -1,1 +1,1 @@
-parity2[14] case \=even
+parity2[14] case |=even

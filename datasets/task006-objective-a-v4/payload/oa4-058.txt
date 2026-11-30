@@ -1,1 +1,1 @@
-parity2 n=28 case q=even
+parity2 n=28 case j=even

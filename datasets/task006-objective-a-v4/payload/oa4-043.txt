@@ -1,1 +1,1 @@
-parity(85) id `=odd
+parity(85) id <=odd

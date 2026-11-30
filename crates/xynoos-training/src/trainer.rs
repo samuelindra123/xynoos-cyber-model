@@ -346,7 +346,7 @@ impl<S: BatchSource> Trainer<S> {
                 return Err(TrainingError::Checkpoint("lineage_exists_use_resume"));
             }
         }
-        journal.begin_attempt()?;
+        let attempt_started = journal.begin_attempt()?;
         #[cfg(test)]
         if resume.is_some() {
             h2_wait_after_resume_lock();
@@ -354,7 +354,6 @@ impl<S: BatchSource> Trainer<S> {
         #[cfg(test)]
         h2_interrupt_process_at("after-journal-initialization");
         let attempt_base_runtime_ns = journal.progress().active_runtime_ns;
-        let attempt_started = Instant::now();
         let run_budget = TrainingRunBudget::new(config.memory())?;
         let mut timings = Timings::default();
         let (model, optimizer, counters, checkpoint_load_time) = if let Some(()) = resume {
@@ -592,11 +591,19 @@ impl<S: BatchSource> Trainer<S> {
                 }
             }
             attempt_runtime_ns = attempt_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            self.counters.cumulative_runtime_ns = self.counters.cumulative_runtime_ns.max(
+                (self.attempt_base_runtime_ns as u128 + attempt_runtime_ns as u128)
+                    .min(u64::MAX as u128) as u64,
+            );
             if reason == StopReason::ScheduleComplete
-                && attempt_runtime_ns as u128
-                    >= self.config.limits().max_attempt_runtime().as_nanos()
+                && let Some(limit) = completion_runtime_stop_reason(
+                    attempt_runtime_ns,
+                    self.attempt_base_runtime_ns,
+                    self.config.limits().max_attempt_runtime(),
+                    self.config.limits().max_runtime(),
+                )
             {
-                reason = StopReason::AttemptRuntimeLimit;
+                reason = limit;
             }
         } else {
             self.counters.cumulative_runtime_ns = self.journal.progress().active_runtime_ns;
@@ -1085,6 +1092,19 @@ impl<S: BatchSource> Trainer<S> {
                 };
                 self.journal.precharge_auxiliary_work(work)?;
                 self.policy.charge_auxiliary_work(parameters, work)?;
+                // Durable reservation may itself cross a runtime deadline.
+                // Leave the work charged, but do not start the associated
+                // read or forward operation after that deadline.
+                if let Some(reason) = runtime_stop_reason(
+                    &self.stop,
+                    self.attempt_started,
+                    self.attempt_base_runtime_ns,
+                    self.config.limits().max_attempt_runtime(),
+                    self.config.limits().max_runtime(),
+                    self.journal.progress().active_runtime_ns,
+                )? {
+                    return Err(runtime_stop_error(reason));
+                }
                 Ok(())
             },
         )?;
@@ -1243,6 +1263,21 @@ fn runtime_stop_reason(
         return Ok(Some(StopReason::LineageRuntimeLimit));
     }
     Ok(None)
+}
+
+fn completion_runtime_stop_reason(
+    attempt_runtime_ns: u64,
+    attempt_base_runtime_ns: u64,
+    max_attempt_runtime: Duration,
+    max_runtime: Duration,
+) -> Option<StopReason> {
+    if attempt_runtime_ns as u128 >= max_attempt_runtime.as_nanos() {
+        return Some(StopReason::AttemptRuntimeLimit);
+    }
+    if attempt_base_runtime_ns as u128 + attempt_runtime_ns as u128 >= max_runtime.as_nanos() {
+        return Some(StopReason::LineageRuntimeLimit);
+    }
+    None
 }
 
 fn runtime_stop_error(reason: StopReason) -> TrainingError {
@@ -3898,6 +3933,37 @@ mod tests {
         assert_eq!(trainer.counters.validation_supervised_tokens, 0);
         drop(trainer);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completed_schedule_reports_attempt_or_lineage_runtime_overrun() {
+        assert_eq!(
+            completion_runtime_stop_reason(
+                Duration::from_secs(10).as_nanos() as u64,
+                0,
+                Duration::from_secs(10),
+                Duration::from_secs(20),
+            ),
+            Some(StopReason::AttemptRuntimeLimit)
+        );
+        assert_eq!(
+            completion_runtime_stop_reason(
+                Duration::from_secs(2).as_nanos() as u64,
+                Duration::from_secs(18).as_nanos() as u64,
+                Duration::from_secs(10),
+                Duration::from_secs(20),
+            ),
+            Some(StopReason::LineageRuntimeLimit)
+        );
+        assert_eq!(
+            completion_runtime_stop_reason(
+                Duration::from_secs(9).as_nanos() as u64,
+                Duration::from_secs(10).as_nanos() as u64,
+                Duration::from_secs(10),
+                Duration::from_secs(20),
+            ),
+            None
+        );
     }
 
     #[test]

@@ -1,1 +1,1 @@
-parity2:101 case %=odd
+parity2:101 case ?=odd

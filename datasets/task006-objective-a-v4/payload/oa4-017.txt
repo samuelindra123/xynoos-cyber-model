@@ -1,1 +1,1 @@
-parity2(60) case ~=even
+parity2(60) case !=even

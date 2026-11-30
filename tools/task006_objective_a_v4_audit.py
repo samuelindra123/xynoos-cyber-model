@@ -76,6 +76,8 @@ VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE = {
     4: {"even": (116,), "odd": (113, 155)},
     5: {"even": (194, 202), "odd": (203,)},
 }
+VALIDATION_COLLISION_TAG_CATEGORIES = {4: "digit", 5: "punctuation"}
+VALIDATION_COLLISION_NUMBERS_BY_TEMPLATE = {4: frozenset((113, 116)), 5: frozenset((202, 203))}
 
 
 def sha(value):
@@ -284,6 +286,17 @@ def expected_tag_assignments(examples):
                 category_by_group[group_id] = category
                 quotas[category] -= 1
             rows = [item for item in rows if item not in fixed_prefix]
+        elif split == "validation":
+            collision_numbers = VALIDATION_COLLISION_NUMBERS_BY_TEMPLATE[template_index]
+            fixed_collisions = [
+                item for item in rows
+                if item[1]["inputs"]["integer"] in collision_numbers
+            ]
+            category = VALIDATION_COLLISION_TAG_CATEGORIES[template_index]
+            for group_id, _ in fixed_collisions:
+                category_by_group[group_id] = category
+                quotas[category] -= 1
+            rows = [item for item in rows if item not in fixed_collisions]
         ranked = sorted(
             rows,
             key=lambda item: (
@@ -332,6 +345,15 @@ def tag_category(tag):
         if tag in tags:
             return category
     return None
+
+
+def lookup_max_accuracy(rows, feature):
+    """Maximum validation accuracy of a deterministic feature-only lookup."""
+    counts = {}
+    for task in rows:
+        key = feature(task)
+        counts.setdefault(key, Counter())[task["target"]] += 1
+    return sum(max(bucket.values()) for bucket in counts.values())
 
 
 def replace_pair(tokens, pair, new_id):
@@ -895,6 +917,84 @@ def build():
         if observed != classes:
             raise ValueError("validation prefix-collision examples are not assigned to their frozen templates")
 
+    for template_index in VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE:
+        prefixes = {
+            task["inputs"]["integer"] // 10
+            for task in validation_three_digit_rows
+            if task["template_index"] == template_index
+        }
+        colliding_prefixes = {
+            prefix for prefix in prefixes
+            if all(
+                any(
+                    task["template_index"] == template_index
+                    and task["inputs"]["integer"] // 10 == prefix
+                    and task["target"] == target
+                    for task in validation_three_digit_rows
+                )
+                for target in ("even", "odd")
+            )
+        }
+        if len(colliding_prefixes) != 1:
+            raise ValueError("each validation template must contain one opposite-label prefix pair")
+        collision_prefix = next(iter(colliding_prefixes))
+        collision_categories = {
+            tag_category(task["tag"])
+            for task in validation_three_digit_rows
+            if task["template_index"] == template_index
+            and task["inputs"]["integer"] // 10 == collision_prefix
+        }
+        if len(collision_categories) != 1:
+            raise ValueError(
+                "same-prefix opposite-label validation rows must share a tag category"
+            )
+
+    validation_rows = [task for task in examples if task["split"] == "validation"]
+    validation_masked_operand_tag_lookup_accuracy = lookup_max_accuracy(
+        validation_rows,
+        lambda task: (
+            task["inputs"]["integer"] // 10,
+            tag_category(task["tag"]),
+        ),
+    )
+    validation_masked_operand_template_tag_lookup_accuracy = lookup_max_accuracy(
+        validation_rows,
+        lambda task: (
+            task["template_index"],
+            task["inputs"]["integer"] // 10,
+            tag_category(task["tag"]),
+        ),
+    )
+    validation_middle_parity_template_tag_lookup_accuracy = lookup_max_accuracy(
+        validation_rows,
+        lambda task: (
+            task["template_index"],
+            (task["inputs"]["integer"] // 10) % 10 % 2
+            if task["operand_decimal_digits"] > 1 else None,
+            tag_category(task["tag"]),
+        ),
+    )
+    validation_three_digit_masked_operand_tag_lookup_accuracy = lookup_max_accuracy(
+        validation_three_digit_rows,
+        lambda task: (
+            task["template_index"],
+            task["inputs"]["integer"] // 10,
+            tag_category(task["tag"]),
+        ),
+    )
+    validation_tagged_lookup_accuracies = {
+        "masked_operand_plus_tag_category": validation_masked_operand_tag_lookup_accuracy,
+        "template_masked_operand_plus_tag_category": validation_masked_operand_template_tag_lookup_accuracy,
+        "template_middle_digit_parity_plus_tag_category": validation_middle_parity_template_tag_lookup_accuracy,
+    }
+    if (
+        validation_masked_operand_tag_lookup_accuracy >= 11
+        or validation_masked_operand_template_tag_lookup_accuracy >= 11
+        or validation_middle_parity_template_tag_lookup_accuracy >= 11
+        or validation_three_digit_masked_operand_tag_lookup_accuracy > 4
+    ):
+        raise ValueError("validation admits a final-digit-ignoring feature lookup at the learning gate")
+
     category_counts = Counter(
         (
             task["split"],
@@ -1121,6 +1221,8 @@ def build():
         "validation_simple_shortcut_classifier_max_accuracies": validation_shortcut_accuracies,
         "validation_three_digit_middle_digit_parity_accuracy": three_digit_middle_match,
         "validation_three_digit_tens_prefix_only_max_accuracy": validation_three_digit_prefix_max_accuracy,
+        "validation_tagged_shortcut_lookup_max_accuracies": validation_tagged_lookup_accuracies,
+        "validation_three_digit_masked_operand_tag_lookup_max_accuracy": validation_three_digit_masked_operand_tag_lookup_accuracy,
         "validation_first_decimal_digit_parity_counts": {
             str(parity): {
                 target: validation_first_digit_parity[(parity, target)]

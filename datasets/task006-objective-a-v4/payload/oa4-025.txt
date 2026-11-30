@@ -1,1 +1,1 @@
-parity2(232) case <=even
+parity2(232) case \=even

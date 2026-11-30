@@ -1,1 +1,1 @@
-parity2[43] case /=odd
+parity2[43] case (=odd
