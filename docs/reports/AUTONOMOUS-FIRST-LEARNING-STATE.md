@@ -1,20 +1,21 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** TASK 006-A acceptance candidate consolidation. The implementation inventory is assembled in a draft PR against main; consolidated independent review and exact-head CI are pending. Training and off-host transfer remain authorization-gated.
+**Current milestone:** TASK 006-A acceptance candidate final review. Integrated source review passed at ef96fd193973859cb3932943494bfcf8a3e3ceba, and exact-head CI [46365312542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46365312542) passed there. A docs-only correction and new exact-head CI remain pending. Training and off-host transfer remain authorization-gated.
 
 **TASK 006-I source candidate:** `feat/task-006-i-objective-a-v4-pilot`, implementation revision `d6588a692085d347ad3534547022e760dff91556` (the current branch adds protocol-status documentation only).
 **TASK 006-I3 source candidate:** `feat/task-006-i3-checkpoint-transfer-prep`, implementation revision `7b67c51f898755adcd8c2c3b2029461240fe3af6`.
 **Independent reviews:** v4 source/data/threshold PASS at `2d6fcf0cd26de0c54dc7fcdb18ffe53b23e76844`; I3 transfer-manifest PASS at `7b67c51f898755adcd8c2c3b2029461240fe3af6`.
-**Draft PRs:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), based on TASK 007; [#35 — private checkpoint transfer integrity controls](https://github.com/samuelindra123/xynoos-cyber-model/pull/35), stacked on PR #34.
+**Draft PRs:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), [#35 — private checkpoint transfer integrity controls](https://github.com/samuelindra123/xynoos-cyber-model/pull/35), and [#36 — consolidated engine acceptance candidate](https://github.com/samuelindra123/xynoos-cyber-model/pull/36) against main.
 
 ## Verified evidence
 
 - TASK 006-H2 checkpoint acceptance passed independent review at `58cfa47498adffdfb2b0991982d043e3c56e2338` with exact Foundation CI [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477). Journal runtime-overrun correction passed separate review and exact CI at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`.
 - Objective A v4 source/data/threshold review passed at `2d6fcf0`. Exact Foundation CI [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed 214 checks in debug and release; docs-only head `d6588a6` passed [46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894), and corrected protocol/state head `7835dad` passed [46363134129](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363134129).
 - TASK 006-I3 uses a standard-library local inventory tool and 17 synthetic-only tests. It binds source/config/dataset/tokenizer identity and canonical SHA-256 file inventory, anchors traversal/publication to verified directory descriptors, enforces owner-only permissions and byte/entry caps, and rejects transient state, FIFO substitution, and bounded-read violations. Exact Foundation CI [46362401863](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46362401863) and independent review passed at `7b67c51`. No remote transfer or checkpoint restore was claimed.
-- TASK 007 inference candidate and synthetic software-path evidence are in [the qualification report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md). It reports native CPU load/generation with a zero-update synthetic checkpoint. No trained model or optimizer update exists.
+- TASK 007 inference candidate and synthetic software-path evidence are in [the qualification report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md). It reports native CPU load/generation with a zero-update synthetic checkpoint. No trained model or Objective A v4 optimizer update exists; CI optimizer trajectories are synthetic software controls.
 - I3 synchronized documentation merge `cbb0620` passed exact-head Foundation CI [46363805547](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363805547). PR #35 remains draft and records that result.
-- The consolidation inventory is in [TASK 006–007 engine acceptance package](TASK-006-007-ENGINE-ACCEPTANCE-PACKAGE.md). It verifies that the replacement C3 audit (#23) is included and superseded PR #22 is excluded; candidate ancestry is rooted at the accepted main baseline. Full integration review and exact-head CI are pending.
+- The consolidation inventory is in [TASK 006–007 engine acceptance package](TASK-006-007-ENGINE-ACCEPTANCE-PACKAGE.md). It verifies that replacement C3 audit (#23) is included and superseded PR #22 is excluded; ancestry is rooted at the accepted main baseline. Integrated source review passed at ef96fd1. Review also identified the final-checkpoint-before-validation resume boundary; the workflow fails closed if that final validation event is missing, and this recovery case remains unqualified.
+- Foundation CI [46365312542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46365312542) passed at exact candidate head ef96fd193973859cb3932943494bfcf8a3e3ceba. A docs-only follow-up will receive a new exact-head run and incremental independent confirmation.
 
 ## Objective A v4 identity and limits
 
@@ -34,7 +35,7 @@
 
 ## Next executable actions
 
-1. Push the acceptance package, create or update draft PR #36 against main, and run Foundation CI on its exact head.
-2. Obtain the separate integrated-candidate review. If it passes and CI is green, mark the engine eligible for owner acceptance; do not merge or change main.
-3. Keep full-workload qualification blocked pending explicit authorization for optimizer updates used by the required three provider measurements. Keep off-host recovery blocked pending an owner-selected private destination and synthetic transfer exercise authorization.
-4. Prepare the immutable training bundle and exact dispatch/approval statement after the final source/config identities and prerequisite evidence are established. Do not dispatch training, transfer private artifacts, provision Colab, consume paid compute, merge, or release without the corresponding explicit owner authorization.
+1. Commit the documented F-status correction and final-validation recovery boundary, then run Foundation CI on the updated exact head.
+2. Obtain incremental reviewer confirmation for that docs-only update. If it passes with green CI, mark the engine eligible for owner acceptance; do not merge or change main.
+3. Keep full-workload qualification blocked pending explicit authorization for Objective A optimizer updates in the required three provider measurements. Keep off-host recovery blocked pending an owner-selected private destination and synthetic transfer-exercise authorization.
+4. Prepare the immutable training bundle and exact dispatch/approval statement after final source/config identities and prerequisite evidence are established. Do not dispatch training, transfer private artifacts, provision Colab, consume paid compute, merge, or release without the corresponding explicit owner authorization.
