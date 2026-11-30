@@ -262,9 +262,20 @@ def manifest_digest_at(root_fd):
         with os.fdopen(descriptor, "rb", buffering=0, closefd=True) as source:
             before = os.fstat(source.fileno())
             checked_file(before)
-            if (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino):
+            if (
+                (before.st_dev, before.st_ino, before.st_size)
+                != (info.st_dev, info.st_ino, info.st_size)
+            ):
                 raise TransferManifestError("transfer manifest changed while being opened")
-            raw = source.read(MAX_MANIFEST_BYTES + 1)
+            raw = bytearray()
+            while True:
+                remaining = before.st_size - len(raw)
+                chunk = source.read(min(64 * 1024, remaining + 1))
+                if not chunk:
+                    break
+                raw.extend(chunk)
+                if len(raw) > before.st_size or len(raw) > MAX_MANIFEST_BYTES:
+                    raise TransferManifestError("transfer manifest grew while being read")
             after = os.fstat(source.fileno())
     except OSError as error:
         raise TransferManifestError("transfer manifest is unavailable or unsafe") from error
@@ -275,6 +286,7 @@ def manifest_digest_at(root_fd):
         or len(raw) != before.st_size
     ):
         raise TransferManifestError("transfer manifest changed while being read")
+    raw = bytes(raw)
     return raw, hashlib.sha256(raw).hexdigest()
 
 

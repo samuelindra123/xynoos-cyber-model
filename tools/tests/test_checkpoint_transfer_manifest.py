@@ -61,6 +61,43 @@ class CheckpointTransferManifestTests(unittest.TestCase):
         shutil.copytree(self.root, restored, copy_function=shutil.copy2)
         self.assertEqual(verify_manifest(restored, digest, IDENTITY), (digest, count, total))
 
+    def test_manifest_reader_handles_short_positive_reads(self):
+        expected_digest, _, _ = self.create()
+        expected_bytes = (self.root / MANIFEST_NAME).read_bytes()
+        root_fd = transfer_manifest.checked_root(self.root)
+        original_fdopen = os.fdopen
+        read_sizes = []
+
+        class ShortReader:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exception):
+                self.stream.close()
+
+            def fileno(self):
+                return self.stream.fileno()
+
+            def read(self, size):
+                read_sizes.append(size)
+                return self.stream.read(min(size, 17))
+
+        def short_fdopen(descriptor, mode, buffering=-1, closefd=True):
+            stream = original_fdopen(descriptor, mode, buffering=buffering, closefd=closefd)
+            return ShortReader(stream)
+
+        try:
+            with mock.patch.object(transfer_manifest.os, "fdopen", side_effect=short_fdopen):
+                raw, digest = transfer_manifest.manifest_digest_at(root_fd)
+        finally:
+            os.close(root_fd)
+        self.assertEqual(raw, expected_bytes)
+        self.assertEqual(digest, expected_digest)
+        self.assertGreater(len(read_sizes), 1)
+
     def test_cli_create_and_verify_roundtrip(self):
         script = Path(__file__).resolve().parents[1] / "checkpoint_transfer_manifest.py"
         identity_arguments = [
