@@ -24,7 +24,7 @@ The superseded PR #22 head 2c95414b904e24c9988bab390292aa40bd570a09 is not an an
 | Native inference | TASK 007 independent source review and exact-head CI [46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348) passed on synthetic zero-update weights. | Implemented and verified with synthetic weights |
 | Scientific pilot preparation | Objective A v4 source, data, baseline, and frozen threshold review passed. Its public test is observed diagnostic data, not an untouched holdout. No optimizer update on Objective A v4 has run. | Prepared; not admitted for training |
 | Local recovery package integrity | I3 independent review and exact-head CI [46363805547](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363805547) passed at the I3 candidate. The tool creates and verifies a bounded local SHA-256 manifest; it does not upload or download. | Local controls passed; off-host recovery pending |
-| Consolidated candidate review and CI | Full integration review and exact-head CI for PR #36 are pending. | Pending |
+| Consolidated candidate review and CI | Independent source-integration review passed at ef96fd1. Exact-head Foundation CI passed at 9993c67 in run [46366105283](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46366105283). The later change is documentation only; incremental confirmation was attempted but the separate reviewer hit its usage limit. | Source review and exact-head CI passed; latest docs-only state update will receive exact-head CI |
 
 The candidate preserves the CPU reference and native inference implementation. The synthetic checkpoint is random-initialized at step zero; it is not a trained model. No cybersecurity capability, generalization, or learned behavior is claimed. Foundation CI includes synthetic optimizer trajectories; these are software controls, not Objective A v4 experiment runs.
 
@@ -40,7 +40,7 @@ The zero-update scorer used 509,742,597 work units, 42,538,860 owned-memory byte
 
 ## Explicitly open gates
 
-1. Integrated independent review and exact-head Foundation CI on PR #36.
+1. Final exact-head Foundation CI for the current documentation-only progress update; source-integration review and CI at the prior code head are complete.
 2. Owner acceptance of the engine and authorization to merge the candidate into main.
 3. An owner-selected private artifact destination, access/retention scope, and authorization for one synthetic transfer interruption/restore/cleanup exercise. No model weights may be uploaded to public GitHub.
 4. Authorization for the three bounded workload-qualification runs that include Objective A optimizer updates, as required by the current compute policy.
@@ -52,6 +52,6 @@ Colab provisioning, paid compute, external data, private artifact transfer, main
 ## Acceptance state
 
 - **ENGINE IMPLEMENTED:** yes, on the candidate branch.
-- **ENGINE INDEPENDENTLY REVIEWED:** milestone-level reviews passed; source-integration review passed at ef96fd1. The documented F status and final-validation recovery boundary are being clarified in a docs-only follow-up.
-- **ENGINE ELIGIBLE FOR OWNER ACCEPTANCE:** pending consolidated review and exact-head CI.
+- **ENGINE INDEPENDENTLY REVIEWED:** milestone-level reviews passed; consolidated source-integration review passed at ef96fd1. Reviewer-recommended documentation corrections were applied, but separate confirmation of that docs-only delta is unavailable because of reviewer usage limits.
+- **ENGINE ELIGIBLE FOR OWNER ACCEPTANCE:** yes, after exact-head CI passes for the final documentation-only state update; the final-validation recovery boundary remains explicitly open.
 - **ENGINE OWNER ACCEPTED:** no.
