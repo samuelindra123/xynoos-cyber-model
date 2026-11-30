@@ -1,6 +1,6 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** TASK 006-I scientific/provider preparation and engine consolidation. The v4 data, threshold, and baseline review passed; local I3 package-integrity preparation is complete. Training and off-host transfer remain authorization-gated.
+**Current milestone:** TASK 006-A acceptance candidate consolidation. The implementation inventory is assembled in a draft PR against main; consolidated independent review and exact-head CI are pending. Training and off-host transfer remain authorization-gated.
 
 **TASK 006-I source candidate:** `feat/task-006-i-objective-a-v4-pilot`, implementation revision `d6588a692085d347ad3534547022e760dff91556` (the current branch adds protocol-status documentation only).
 **TASK 006-I3 source candidate:** `feat/task-006-i3-checkpoint-transfer-prep`, implementation revision `7b67c51f898755adcd8c2c3b2029461240fe3af6`.
@@ -13,6 +13,8 @@
 - Objective A v4 source/data/threshold review passed at `2d6fcf0`. Exact Foundation CI [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed 214 checks in debug and release; docs-only head `d6588a6` passed [46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894), and corrected protocol/state head `7835dad` passed [46363134129](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363134129).
 - TASK 006-I3 uses a standard-library local inventory tool and 17 synthetic-only tests. It binds source/config/dataset/tokenizer identity and canonical SHA-256 file inventory, anchors traversal/publication to verified directory descriptors, enforces owner-only permissions and byte/entry caps, and rejects transient state, FIFO substitution, and bounded-read violations. Exact Foundation CI [46362401863](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46362401863) and independent review passed at `7b67c51`. No remote transfer or checkpoint restore was claimed.
 - TASK 007 inference candidate and synthetic software-path evidence are in [the qualification report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md). It reports native CPU load/generation with a zero-update synthetic checkpoint. No trained model or optimizer update exists.
+- I3 synchronized documentation merge `cbb0620` passed exact-head Foundation CI [46363805547](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363805547). PR #35 remains draft and records that result.
+- The consolidation inventory is in [TASK 006–007 engine acceptance package](TASK-006-007-ENGINE-ACCEPTANCE-PACKAGE.md). It verifies that the replacement C3 audit (#23) is included and superseded PR #22 is excluded; candidate ancestry is rooted at the accepted main baseline. Full integration review and exact-head CI are pending.
 
 ## Objective A v4 identity and limits
 
@@ -32,6 +34,7 @@
 
 ## Next executable actions
 
-1. Verify exact-head Foundation CI after synchronizing the protocol/status update into the I3 branch; keep PR #34 and #35 in draft.
-2. Continue TASK 006-A engine consolidation and eligible TASK 007 inference verification on reviewable branches.
-3. After the final accepted source/config identities are established, prepare the immutable run bundle, exact dispatch command, and owner-approval statement. Keep training dispatch, private transfer, Colab, paid compute, merge, and release behind their explicit owner authorization gates.
+1. Push the acceptance package, create or update draft PR #36 against main, and run Foundation CI on its exact head.
+2. Obtain the separate integrated-candidate review. If it passes and CI is green, mark the engine eligible for owner acceptance; do not merge or change main.
+3. Keep full-workload qualification blocked pending explicit authorization for optimizer updates used by the required three provider measurements. Keep off-host recovery blocked pending an owner-selected private destination and synthetic transfer exercise authorization.
+4. Prepare the immutable training bundle and exact dispatch/approval statement after the final source/config identities and prerequisite evidence are established. Do not dispatch training, transfer private artifacts, provision Colab, consume paid compute, merge, or release without the corresponding explicit owner authorization.
