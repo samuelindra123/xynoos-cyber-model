@@ -1,0 +1,1 @@
+parity2[22] case n=even

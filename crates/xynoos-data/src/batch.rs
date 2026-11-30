@@ -6,7 +6,7 @@ use crate::{
     Split, add, allocate, capacity, check, mul,
 };
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tail {
     #[default]
     Drop,
@@ -292,6 +292,11 @@ impl BatchStream<'_> {
     /// Dataset split represented by this deterministic stream.
     pub fn split(&self) -> Split {
         self.split
+    }
+
+    /// Tail policy used to produce this stream's deterministic batches.
+    pub fn tail_policy(&self) -> Tail {
+        self.config.batch.tail
     }
 
     pub fn order_identity(&self) -> [u8; 32] {

@@ -9,6 +9,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 use xynoos_autograd::{AdamW, AdamWConfig, ResourceLimits};
+use xynoos_data::Tail;
 use xynoos_tokenizer::Tokenizer;
 use xynoos_transformer::{Config, Transformer};
 
@@ -61,6 +62,7 @@ pub struct CheckpointSnapshot<'a> {
     beta1_power: f64,
     beta2_power: f64,
     counters: CheckpointCounters,
+    tail_policy: Tail,
     inventory_digest: [u8; 32],
 }
 
@@ -71,6 +73,7 @@ impl<'a> CheckpointSnapshot<'a> {
         model: &'a Transformer,
         optimizer: &'a AdamW,
         counters: CheckpointCounters,
+        tail_policy: Tail,
     ) -> Result<Self> {
         identity.validate_static()?;
         config.validate_static()?;
@@ -138,6 +141,7 @@ impl<'a> CheckpointSnapshot<'a> {
             beta1_power: optimizer.beta1_power(),
             beta2_power: optimizer.beta2_power(),
             counters,
+            tail_policy,
             inventory_digest,
         })
     }
@@ -159,6 +163,7 @@ pub struct CheckpointData {
     pub beta2_power: f64,
     pub cursor: u64,
     pub next_batch_identity: [u8; 32],
+    pub tail_policy: Tail,
     pub order_state: u64,
     pub order_draw_count: u64,
     pub counters: CheckpointCounters,
@@ -530,7 +535,14 @@ fn write_data<W: Write>(out: &mut StreamWriter<W>, s: &CheckpointSnapshot<'_>) -
     write_u64(out, 3, 0)?;
     write_u64(out, 4, 0)?;
     write_u64(out, 5, cursor)?;
-    write_field(out, 6, &[0])?;
+    write_field(
+        out,
+        6,
+        &[match s.tail_policy {
+            Tail::Drop => 0,
+            Tail::Pad => 1,
+        }],
+    )?;
     write_field(out, 7, &next_batch)?;
     write_field(out, 8, &s.identity.validation_order_identity())
 }
@@ -1682,7 +1694,7 @@ fn decode_rng<R: Read>(r: &mut DecodeReader<R>) -> Result<(u64, u64, u64)> {
     Ok((seed, order_state, draws))
 }
 
-type DecodedData = ([u8; 32], [u8; 32], u64, [u8; 32], u8);
+type DecodedData = ([u8; 32], [u8; 32], u64, [u8; 32], Tail);
 
 fn decode_data(r: &mut DecodeReader<impl Read>) -> Result<DecodedData> {
     let end = r.section(TAGS[6])?;
@@ -1694,10 +1706,15 @@ fn decode_data(r: &mut DecodeReader<impl Read>) -> Result<DecodedData> {
     let tail = r.u8_after_field(6)?;
     let next = array32(r.small_after_field(7, 32)?)?;
     let validation = array32(r.small_after_field(8, 32)?)?;
-    if r.position != end || epoch != 0 || document != 0 || window != 0 || tail > 1 {
+    let tail_policy = match tail {
+        0 => Tail::Drop,
+        1 => Tail::Pad,
+        _ => return Err(TrainingError::Checkpoint("data_cursor")),
+    };
+    if r.position != end || epoch != 0 || document != 0 || window != 0 {
         return Err(TrainingError::Checkpoint("data_cursor"));
     }
-    Ok((order, validation, cursor, next, tail))
+    Ok((order, validation, cursor, next, tail_policy))
 }
 
 fn decode_counters<R: Read>(r: &mut DecodeReader<R>) -> Result<CheckpointCounters> {
@@ -1868,7 +1885,7 @@ fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<CheckpointData>
         decode_adam(&mut r, &inventory)?;
     let (schedule, schedule_completed) = decode_schedule(&mut r)?;
     let (seed, order_state, order_draw_count) = decode_rng(&mut r)?;
-    let (data_order, validation_order, cursor, next_batch_identity, _tail_policy) =
+    let (data_order, validation_order, cursor, next_batch_identity, tail_policy) =
         decode_data(&mut r)?;
     let mut counters = decode_counters(&mut r)?;
     counters.committed_cursor = cursor;
@@ -1957,6 +1974,7 @@ fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<CheckpointData>
         beta2_power,
         cursor,
         next_batch_identity,
+        tail_policy,
         order_state,
         order_draw_count,
         counters,
@@ -2025,6 +2043,7 @@ mod tests {
             &model,
             &optimizer,
             CheckpointCounters::default(),
+            Tail::Drop,
         )
         .unwrap();
         let root = root();
@@ -2037,6 +2056,8 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+        let loaded = CheckpointCodec::load(&root, &identity, config, &tokenizer).unwrap();
+        assert_eq!(loaded.tail_policy, Tail::Drop);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2101,6 +2122,7 @@ mod tests {
                 checkpoint_sequence,
                 ..CheckpointCounters::default()
             },
+            Tail::Drop,
         )
         .unwrap()
     }
@@ -2571,6 +2593,19 @@ mod tests {
                 bytes[value..value + 8].copy_from_slice(&1_u64.to_le_bytes());
             },
             "counter_or_resume_state",
+        );
+
+        rejected_semantic_mutation(
+            &checkpoint,
+            &canonical,
+            &identity,
+            config,
+            &tokenizer,
+            |bytes| {
+                let (_, value, _) = independent_field(bytes, b"DATA", 6);
+                bytes[value] = 2;
+            },
+            "data_cursor",
         );
 
         rejected_semantic_mutation(

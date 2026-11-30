@@ -1,0 +1,1 @@
+P=parity2(218) case 5=even

@@ -1,0 +1,702 @@
+{
+  "all_answers_within_first_32_target_positions": true,
+  "answer_bearing_supervised_targets_by_split": {
+    "test": 12,
+    "train": 40,
+    "validation": 12
+  },
+  "answer_bearing_target_positions": {
+    "oa4-001": [
+      4
+    ],
+    "oa4-002": [
+      5
+    ],
+    "oa4-003": [
+      4
+    ],
+    "oa4-004": [
+      5
+    ],
+    "oa4-005": [
+      4
+    ],
+    "oa4-006": [
+      5
+    ],
+    "oa4-007": [
+      5
+    ],
+    "oa4-008": [
+      5
+    ],
+    "oa4-009": [
+      5
+    ],
+    "oa4-010": [
+      6
+    ],
+    "oa4-011": [
+      5
+    ],
+    "oa4-012": [
+      6
+    ],
+    "oa4-013": [
+      4
+    ],
+    "oa4-014": [
+      4
+    ],
+    "oa4-015": [
+      6
+    ],
+    "oa4-016": [
+      5
+    ],
+    "oa4-017": [
+      5
+    ],
+    "oa4-018": [
+      5
+    ],
+    "oa4-019": [
+      5
+    ],
+    "oa4-020": [
+      5
+    ],
+    "oa4-021": [
+      3
+    ],
+    "oa4-022": [
+      4
+    ],
+    "oa4-023": [
+      5
+    ],
+    "oa4-024": [
+      5
+    ],
+    "oa4-025": [
+      5
+    ],
+    "oa4-026": [
+      5
+    ],
+    "oa4-027": [
+      4
+    ],
+    "oa4-028": [
+      5
+    ],
+    "oa4-029": [
+      4
+    ],
+    "oa4-030": [
+      4
+    ],
+    "oa4-031": [
+      4
+    ],
+    "oa4-032": [
+      5
+    ],
+    "oa4-033": [
+      6
+    ],
+    "oa4-034": [
+      4
+    ],
+    "oa4-035": [
+      5
+    ],
+    "oa4-036": [
+      5
+    ],
+    "oa4-037": [
+      5
+    ],
+    "oa4-038": [
+      4
+    ],
+    "oa4-039": [
+      4
+    ],
+    "oa4-040": [
+      4
+    ],
+    "oa4-041": [
+      11
+    ],
+    "oa4-042": [
+      16
+    ],
+    "oa4-043": [
+      12
+    ],
+    "oa4-044": [
+      15
+    ],
+    "oa4-045": [
+      12
+    ],
+    "oa4-046": [
+      17
+    ],
+    "oa4-047": [
+      13
+    ],
+    "oa4-048": [
+      16
+    ],
+    "oa4-049": [
+      13
+    ],
+    "oa4-050": [
+      17
+    ],
+    "oa4-051": [
+      12
+    ],
+    "oa4-052": [
+      17
+    ],
+    "oa4-053": [
+      6
+    ],
+    "oa4-054": [
+      6
+    ],
+    "oa4-055": [
+      6
+    ],
+    "oa4-056": [
+      6
+    ],
+    "oa4-057": [
+      7
+    ],
+    "oa4-058": [
+      7
+    ],
+    "oa4-059": [
+      7
+    ],
+    "oa4-060": [
+      6
+    ],
+    "oa4-061": [
+      7
+    ],
+    "oa4-062": [
+      8
+    ],
+    "oa4-063": [
+      8
+    ],
+    "oa4-064": [
+      7
+    ]
+  },
+  "answer_bpe_position_max": 18,
+  "answer_classes_by_split_and_family": {
+    "test": {
+      "parity": {
+        "even": 6,
+        "odd": 6
+      }
+    },
+    "train": {
+      "parity": {
+        "even": 20,
+        "odd": 20
+      }
+    },
+    "validation": {
+      "parity": {
+        "even": 6,
+        "odd": 6
+      }
+    }
+  },
+  "answer_classes_by_template": {
+    "test": {
+      "parity": {
+        "6": {
+          "even": 3,
+          "odd": 3
+        },
+        "7": {
+          "even": 3,
+          "odd": 3
+        }
+      }
+    },
+    "train": {
+      "parity": {
+        "0": {
+          "even": 5,
+          "odd": 5
+        },
+        "1": {
+          "even": 5,
+          "odd": 5
+        },
+        "2": {
+          "even": 5,
+          "odd": 5
+        },
+        "3": {
+          "even": 5,
+          "odd": 5
+        }
+      }
+    },
+    "validation": {
+      "parity": {
+        "4": {
+          "even": 3,
+          "odd": 3
+        },
+        "5": {
+          "even": 3,
+          "odd": 3
+        }
+      }
+    }
+  },
+  "answer_end_bpe_boundary_aligned_count": 64,
+  "answer_end_bpe_position_max": 18,
+  "answer_only_boundary_ready": false,
+  "answer_prompt_bpe_position_max": 18,
+  "answer_start_bpe_boundary_aligned_count": 0,
+  "answer_start_bpe_boundary_unaligned_document_ids": [
+    "oa4-001",
+    "oa4-002",
+    "oa4-003",
+    "oa4-004",
+    "oa4-005",
+    "oa4-006",
+    "oa4-007",
+    "oa4-008",
+    "oa4-009",
+    "oa4-010",
+    "oa4-011",
+    "oa4-012",
+    "oa4-013",
+    "oa4-014",
+    "oa4-015",
+    "oa4-016",
+    "oa4-017",
+    "oa4-018",
+    "oa4-019",
+    "oa4-020",
+    "oa4-021",
+    "oa4-022",
+    "oa4-023",
+    "oa4-024",
+    "oa4-025",
+    "oa4-026",
+    "oa4-027",
+    "oa4-028",
+    "oa4-029",
+    "oa4-030",
+    "oa4-031",
+    "oa4-032",
+    "oa4-033",
+    "oa4-034",
+    "oa4-035",
+    "oa4-036",
+    "oa4-037",
+    "oa4-038",
+    "oa4-039",
+    "oa4-040",
+    "oa4-041",
+    "oa4-042",
+    "oa4-043",
+    "oa4-044",
+    "oa4-045",
+    "oa4-046",
+    "oa4-047",
+    "oa4-048",
+    "oa4-049",
+    "oa4-050",
+    "oa4-051",
+    "oa4-052",
+    "oa4-053",
+    "oa4-054",
+    "oa4-055",
+    "oa4-056",
+    "oa4-057",
+    "oa4-058",
+    "oa4-059",
+    "oa4-060",
+    "oa4-061",
+    "oa4-062",
+    "oa4-063",
+    "oa4-064"
+  ],
+  "answers_appear_once_after_their_inputs": true,
+  "assessment": "authored-synthetic-parity-control-only",
+  "bpe_payload_token_count_max": 18,
+  "bpe_payload_token_count_min": 4,
+  "class_completion_is_one_bpe_token_for_every_row": true,
+  "class_completion_token_ids": {
+    "=even": 276,
+    "=odd": 277
+  },
+  "completion_delimiter_uniform_across_splits": "=",
+  "controlled_rule": "even if integer modulo 2 is 0; otherwise odd",
+  "cross_split_near_duplicate_pair_classes": {
+    "cross_family": 0,
+    "same_family_different_template": 0,
+    "same_family_same_template": 0
+  },
+  "cross_split_near_duplicate_pair_count": 0,
+  "cross_split_near_duplicate_pairs": [],
+  "dataset_id": "c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523",
+  "decimal_operand_lengths_by_template_and_class": {
+    "test": {
+      "6": {
+        "even": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        },
+        "odd": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        }
+      },
+      "7": {
+        "even": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        },
+        "odd": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        }
+      }
+    },
+    "train": {
+      "0": {
+        "even": {
+          "1": 1,
+          "2": 2,
+          "3": 2
+        },
+        "odd": {
+          "1": 1,
+          "2": 2,
+          "3": 2
+        }
+      },
+      "1": {
+        "even": {
+          "1": 0,
+          "2": 3,
+          "3": 2
+        },
+        "odd": {
+          "1": 0,
+          "2": 3,
+          "3": 2
+        }
+      },
+      "2": {
+        "even": {
+          "1": 0,
+          "2": 3,
+          "3": 2
+        },
+        "odd": {
+          "1": 0,
+          "2": 3,
+          "3": 2
+        }
+      },
+      "3": {
+        "even": {
+          "1": 0,
+          "2": 3,
+          "3": 2
+        },
+        "odd": {
+          "1": 0,
+          "2": 3,
+          "3": 2
+        }
+      }
+    },
+    "validation": {
+      "4": {
+        "even": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        },
+        "odd": {
+          "1": 0,
+          "2": 1,
+          "3": 2
+        }
+      },
+      "5": {
+        "even": {
+          "1": 0,
+          "2": 1,
+          "3": 2
+        },
+        "odd": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        }
+      }
+    }
+  },
+  "document_registry_sha256": "c81681bcfc0e54bafd98620396d28939b60dd2b923fcf6bdfa78d278e04a7bde",
+  "exact_task_prompt_rules_verified": true,
+  "first_14_train_classes_balanced": true,
+  "first_16_train_labels_balanced_by_template": true,
+  "first_16_train_operand_lengths_balanced_by_template_and_label": true,
+  "first_16_train_tag_categories_balanced_by_template_and_label": true,
+  "first_16_train_template_counts": {
+    "0": 4,
+    "1": 4,
+    "2": 4,
+    "3": 4
+  },
+  "first_24_train_template_counts": {
+    "0": 6,
+    "1": 6,
+    "2": 6,
+    "3": 6
+  },
+  "generation_prompt_boundary_aligned_count": 64,
+  "generation_prompt_bpe_position_max": 17,
+  "generation_prompt_bpe_position_min": 3,
+  "generation_prompt_is_token_boundary_safe": true,
+  "heldout_input_combination_overlap": {
+    "train_vs_test/parity": [],
+    "train_vs_validation/parity": [],
+    "validation_vs_test/parity": []
+  },
+  "human_quality_review": "not-performed",
+  "limitations": [
+    "One synthetic parity task tests label prediction across split-exclusive prompt templates with a shared completion delimiter, not broad reasoning or cybersecurity competence.",
+    "The corpus contains 40 training and 12 examples in each held-out split; estimates are descriptive and are not powered generalization claims.",
+    "The test split is in the public repository and is not secret; runtime access logging does not prevent a human from reading it.",
+    "No cross-split pair exceeds the fixed 0.82 character-trigram similarity threshold; semantic similarity can still escape this surface metric.",
+    "Character-trigram similarity misses semantic leakage; the task index is needed to detect input-combination overlap.",
+    "The tokenizer is fit only on the train split, but shared task vocabulary across splits is intentional and does not imply independent lexical domains.",
+    "64 answer starts fall inside a BPE token; answer-bearing loss includes the intersecting token and is not strict answer-only loss for those rows.",
+    "This is AI-authored project synthetic data with an independent automated audit; a human quality review remains required before experiment admission."
+  ],
+  "manifest_sha256": "83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1",
+  "max_cross_split_character_trigram_jaccard": 0.535714,
+  "near_duplicate_threshold": 0.82,
+  "normalized_exact_cross_split_duplicates": [],
+  "public_test_used_for_model_selection": false,
+  "record_count": 64,
+  "rows_by_split": {
+    "test": 12,
+    "train": 40,
+    "validation": 12
+  },
+  "schema_version": 1,
+  "semantic_input_groups_unique_across_splits": true,
+  "source_registry_sha256": "0399d819c72f51ff0dda62756c62022c85271fe6e83b995e82fd5453c02ff7a9",
+  "supervised_targets_by_split": {
+    "test": 105,
+    "train": 268,
+    "validation": 195
+  },
+  "tag_categories_balanced_by_template_and_answer": true,
+  "tag_categories_by_template_and_class": {
+    "test": {
+      "6": {
+        "even": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        }
+      },
+      "7": {
+        "even": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        }
+      }
+    },
+    "train": {
+      "0": {
+        "even": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        }
+      },
+      "1": {
+        "even": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        }
+      },
+      "2": {
+        "even": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 2,
+          "punctuation": 2
+        }
+      },
+      "3": {
+        "even": {
+          "digit": 0,
+          "letter": 3,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 0,
+          "letter": 3,
+          "punctuation": 2
+        }
+      }
+    },
+    "validation": {
+      "4": {
+        "even": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        },
+        "odd": {
+          "digit": 1,
+          "letter": 1,
+          "punctuation": 1
+        }
+      },
+      "5": {
+        "even": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        },
+        "odd": {
+          "digit": 0,
+          "letter": 1,
+          "punctuation": 2
+        }
+      }
+    }
+  },
+  "task_examples_by_split_and_family": {
+    "test": {
+      "parity": 12
+    },
+    "train": {
+      "parity": 40
+    },
+    "validation": {
+      "parity": 12
+    }
+  },
+  "task_index_sha256": "5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e",
+  "template_overlap_between_splits": {
+    "train_vs_test/parity": [],
+    "train_vs_validation/parity": [],
+    "validation_vs_test/parity": []
+  },
+  "template_prefix_balanced_order": true,
+  "templates_by_split_and_family": {
+    "test": {
+      "parity": [
+        6,
+        7
+      ]
+    },
+    "train": {
+      "parity": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "validation": {
+      "parity": [
+        4,
+        5
+      ]
+    }
+  },
+  "tokenizer_artifact_sha256": "b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73",
+  "tokenizer_fit": {
+    "artifact_recomputed_by_separate_standard_library_audit": true,
+    "fit_records": 40,
+    "fit_split": "train",
+    "heldout_rows_used_in_fit": 0,
+    "train_manifest_sha256_recomputed": "1d99d793617cb566e1e233060ab84a66d25a8417bfd4adf1ccd81f1909fd066b"
+  },
+  "tokenizer_fit_record_sha256": "c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f",
+  "unique_neutral_casefold_tags": true,
+  "validation_first_decimal_digit_parity_classifier_max_accuracy": 7,
+  "validation_first_decimal_digit_parity_counts": {
+    "0": {
+      "even": 3,
+      "odd": 2
+    },
+    "1": {
+      "even": 3,
+      "odd": 4
+    }
+  },
+  "validation_length_only_classifier_max_accuracy": 6,
+  "validation_simple_shortcut_classifier_max_accuracies": {
+    "digital_root_parity": 8,
+    "second_decimal_digit_inverted_for_three_digits": 9,
+    "second_decimal_digit_with_short_input_fallback": 9
+  },
+  "validation_tagged_shortcut_lookup_max_accuracies": {
+    "masked_div10_operand_plus_tag_category": 9,
+    "template_masked_operand_plus_tag_category": 10,
+    "template_masked_third_digit_preserve_short_inputs_plus_tag_category": 10,
+    "template_middle_parity_constant_one_digit_fallback_plus_tag_category": 10,
+    "template_middle_parity_one_digit_input_parity_fallback_plus_tag_category": 9
+  },
+  "validation_three_digit_masked_operand_tag_lookup_max_accuracy": 4,
+  "validation_three_digit_middle_digit_parity_accuracy": 3,
+  "validation_three_digit_tens_prefix_only_max_accuracy": 4
+}

@@ -187,6 +187,7 @@ pub struct TrainingReport {
     pub experiment_id: String,
     pub stop_reason: StopReason,
     pub counters: CheckpointCounters,
+    pub attempt_runtime_ns: u64,
     pub last_loss: Option<f64>,
     pub last_pre_clip_norm: Option<f64>,
     pub last_post_clip_norm: Option<f64>,
@@ -210,6 +211,7 @@ impl TrainingReport {
             "config_sha256": hex(&config_digest),
             "model_id": crate::MODEL_ID,
             "stop_reason": self.stop_reason.as_str(),
+            "attempt_runtime_ns": self.attempt_runtime_ns,
             "counters": counter_json(self.counters),
             "last_loss": self.last_loss,
             "last_pre_clip_gradient_norm": self.last_pre_clip_norm,
@@ -240,6 +242,7 @@ pub struct Trainer<S: BatchSource> {
     identity: RunIdentity,
     config: TrainingConfig,
     source: S,
+    tail_policy: xynoos_data::Tail,
     model: Transformer,
     optimizer: AdamW,
     accumulator: Option<WeightedGradientAccumulator>,
@@ -295,6 +298,7 @@ impl<S: BatchSource> Trainer<S> {
         resume: Option<()>,
     ) -> Result<Self> {
         let started = Instant::now();
+        let tail_policy = source.tail_policy();
         validate_root(root)?;
         config.validate_static()?;
         if source.split() != xynoos_data::Split::Train
@@ -342,7 +346,7 @@ impl<S: BatchSource> Trainer<S> {
                 return Err(TrainingError::Checkpoint("lineage_exists_use_resume"));
             }
         }
-        journal.begin_attempt()?;
+        let attempt_started = journal.begin_attempt()?;
         #[cfg(test)]
         if resume.is_some() {
             h2_wait_after_resume_lock();
@@ -350,7 +354,6 @@ impl<S: BatchSource> Trainer<S> {
         #[cfg(test)]
         h2_interrupt_process_at("after-journal-initialization");
         let attempt_base_runtime_ns = journal.progress().active_runtime_ns;
-        let attempt_started = Instant::now();
         let run_budget = TrainingRunBudget::new(config.memory())?;
         let mut timings = Timings::default();
         let (model, optimizer, counters, checkpoint_load_time) = if let Some(()) = resume {
@@ -376,6 +379,9 @@ impl<S: BatchSource> Trainer<S> {
                     != next_batch_identity(&source.order_identity(), checkpoint.cursor)
             {
                 return Err(TrainingError::Checkpoint("next_batch_identity_mismatch"));
+            }
+            if tail_policy != checkpoint.tail_policy {
+                return Err(TrainingError::Checkpoint("tail_policy_mismatch"));
             }
             source.seek_to(checkpoint.cursor)?;
             journal.reconcile_checkpoint(checkpoint.counters)?;
@@ -489,6 +495,7 @@ impl<S: BatchSource> Trainer<S> {
             identity,
             config,
             source,
+            tail_policy,
             model,
             optimizer,
             accumulator: Some(accumulator),
@@ -549,7 +556,7 @@ impl<S: BatchSource> Trainer<S> {
                 false
             }
         };
-        let reason = if final_checkpoint_reserved {
+        let mut reason = if final_checkpoint_reserved {
             match self.run_updates(validation) {
                 Ok(reason) => reason,
                 Err(error) => {
@@ -565,6 +572,7 @@ impl<S: BatchSource> Trainer<S> {
         } else {
             StopReason::Failure
         };
+        let mut attempt_runtime_ns = 0_u64;
 
         if self.pending_consumed != 0
             && let Err(error) = self.discard_pending()
@@ -572,7 +580,7 @@ impl<S: BatchSource> Trainer<S> {
             primary_error.get_or_insert(error);
         }
         let _ = self.source.seek_to(self.counters.committed_cursor);
-        if self.attempt_started.is_some() {
+        if let Some(attempt_started) = self.attempt_started.take() {
             if let Err(error) = self.write_checkpoint(final_checkpoint_reserved) {
                 primary_error.get_or_insert(error);
             }
@@ -582,7 +590,21 @@ impl<S: BatchSource> Trainer<S> {
                     primary_error.get_or_insert(error);
                 }
             }
-            self.attempt_started = None;
+            attempt_runtime_ns = attempt_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            self.counters.cumulative_runtime_ns = self.counters.cumulative_runtime_ns.max(
+                (self.attempt_base_runtime_ns as u128 + attempt_runtime_ns as u128)
+                    .min(u64::MAX as u128) as u64,
+            );
+            if reason == StopReason::ScheduleComplete
+                && let Some(limit) = completion_runtime_stop_reason(
+                    attempt_runtime_ns,
+                    self.attempt_base_runtime_ns,
+                    self.config.limits().max_attempt_runtime(),
+                    self.config.limits().max_runtime(),
+                )
+            {
+                reason = limit;
+            }
         } else {
             self.counters.cumulative_runtime_ns = self.journal.progress().active_runtime_ns;
         }
@@ -619,7 +641,7 @@ impl<S: BatchSource> Trainer<S> {
         if self.log.flush().is_err() {
             primary_error.get_or_insert(TrainingError::Logging("final_flush"));
         }
-        let first_report = self.build_report(reason);
+        let first_report = self.build_report(reason, attempt_runtime_ns);
         let mut report_json = first_report.json(
             self.identity.source_repository_id(),
             self.identity.source_revision(),
@@ -633,7 +655,7 @@ impl<S: BatchSource> Trainer<S> {
             primary_error.get_or_insert(TrainingError::RuntimeArtifact("final-report"));
         }
         self.timings.shutdown.push(shutdown_start.elapsed());
-        let report = self.build_report(reason);
+        let report = self.build_report(reason, attempt_runtime_ns);
         let mut final_json = report.json(
             self.identity.source_repository_id(),
             self.identity.source_revision(),
@@ -992,19 +1014,15 @@ impl<S: BatchSource> Trainer<S> {
     }
 
     fn safe_stop(&self) -> Result<Option<StopReason>> {
-        if self.stop.is_requested()? {
-            return Ok(Some(StopReason::Requested));
-        }
-        let elapsed = self
-            .attempt_started
-            .map_or(Duration::ZERO, |started| started.elapsed());
-        if elapsed >= self.config.limits().max_attempt_runtime() {
-            return Ok(Some(StopReason::AttemptRuntimeLimit));
-        }
-        let active = (self.attempt_base_runtime_ns as u128 + elapsed.as_nanos())
-            .max(self.journal.progress().active_runtime_ns as u128);
-        if active >= self.config.limits().max_runtime().as_nanos() {
-            return Ok(Some(StopReason::LineageRuntimeLimit));
+        if let Some(reason) = runtime_stop_reason(
+            &self.stop,
+            self.attempt_started,
+            self.attempt_base_runtime_ns,
+            self.config.limits().max_attempt_runtime(),
+            self.config.limits().max_runtime(),
+            self.journal.progress().active_runtime_ns,
+        )? {
+            return Ok(Some(reason));
         }
         let progress = self.journal.progress();
         if progress.attempted_consumed_tokens >= self.config.limits().consumed_tokens() {
@@ -1032,6 +1050,16 @@ impl<S: BatchSource> Trainer<S> {
             return Err(TrainingError::InvalidIdentity);
         }
         validate_data_source_memory(validation, self.config)?;
+        if let Some(reason) = runtime_stop_reason(
+            &self.stop,
+            self.attempt_started,
+            self.attempt_base_runtime_ns,
+            self.config.limits().max_attempt_runtime(),
+            self.config.limits().max_runtime(),
+            self.journal.progress().active_runtime_ns,
+        )? {
+            return Err(runtime_stop_error(reason));
+        }
         validation.seek_to(0)?;
         let _reservation = self.run_budget.reserve_phase(MemoryPhase::Validation)?;
         let start = Instant::now();
@@ -1046,6 +1074,16 @@ impl<S: BatchSource> Trainer<S> {
             validation,
             limits,
             |charge| {
+                if let Some(reason) = runtime_stop_reason(
+                    &self.stop,
+                    self.attempt_started,
+                    self.attempt_base_runtime_ns,
+                    self.config.limits().max_attempt_runtime(),
+                    self.config.limits().max_runtime(),
+                    self.journal.progress().active_runtime_ns,
+                )? {
+                    return Err(runtime_stop_error(reason));
+                }
                 let work = match charge {
                     crate::evaluation::EvaluationCharge::BatchRead => 32,
                     crate::evaluation::EvaluationCharge::ForwardPass => {
@@ -1054,9 +1092,32 @@ impl<S: BatchSource> Trainer<S> {
                 };
                 self.journal.precharge_auxiliary_work(work)?;
                 self.policy.charge_auxiliary_work(parameters, work)?;
+                // Durable reservation may itself cross a runtime deadline.
+                // Leave the work charged, but do not start the associated
+                // read or forward operation after that deadline.
+                if let Some(reason) = runtime_stop_reason(
+                    &self.stop,
+                    self.attempt_started,
+                    self.attempt_base_runtime_ns,
+                    self.config.limits().max_attempt_runtime(),
+                    self.config.limits().max_runtime(),
+                    self.journal.progress().active_runtime_ns,
+                )? {
+                    return Err(runtime_stop_error(reason));
+                }
                 Ok(())
             },
         )?;
+        if let Some(reason) = runtime_stop_reason(
+            &self.stop,
+            self.attempt_started,
+            self.attempt_base_runtime_ns,
+            self.config.limits().max_attempt_runtime(),
+            self.config.limits().max_runtime(),
+            self.journal.progress().active_runtime_ns,
+        )? {
+            return Err(runtime_stop_error(reason));
+        }
         self.timings.validation.push(start.elapsed());
         self.counters.validation_supervised_tokens = self
             .counters
@@ -1125,6 +1186,7 @@ impl<S: BatchSource> Trainer<S> {
             &self.model,
             &self.optimizer,
             self.counters,
+            self.tail_policy,
         )?;
         let _reservation = self
             .run_budget
@@ -1154,12 +1216,13 @@ impl<S: BatchSource> Trainer<S> {
         Ok(())
     }
 
-    fn build_report(&self, reason: StopReason) -> TrainingReport {
+    fn build_report(&self, reason: StopReason, attempt_runtime_ns: u64) -> TrainingReport {
         let active = self.counters.cumulative_runtime_ns as f64 / 1_000_000_000.0;
         TrainingReport {
             experiment_id: self.experiment_id.clone(),
             stop_reason: reason,
             counters: self.counters,
+            attempt_runtime_ns,
             last_loss: self.last_loss,
             last_pre_clip_norm: self.last_clip.map(|m| m.pre_clip_norm),
             last_post_clip_norm: self.last_clip.map(|m| m.post_clip_norm),
@@ -1176,6 +1239,53 @@ impl<S: BatchSource> Trainer<S> {
             process_vm_hwm_bytes: process_vm_hwm_bytes(),
             timings: self.timings.json(),
         }
+    }
+}
+
+fn runtime_stop_reason(
+    stop: &StopToken,
+    attempt_started: Option<Instant>,
+    attempt_base_runtime_ns: u64,
+    max_attempt_runtime: Duration,
+    max_runtime: Duration,
+    journal_active_runtime_ns: u64,
+) -> Result<Option<StopReason>> {
+    if stop.is_requested()? {
+        return Ok(Some(StopReason::Requested));
+    }
+    let elapsed = attempt_started.map_or(Duration::ZERO, |started| started.elapsed());
+    if elapsed >= max_attempt_runtime {
+        return Ok(Some(StopReason::AttemptRuntimeLimit));
+    }
+    let active = (attempt_base_runtime_ns as u128 + elapsed.as_nanos())
+        .max(journal_active_runtime_ns as u128);
+    if active >= max_runtime.as_nanos() {
+        return Ok(Some(StopReason::LineageRuntimeLimit));
+    }
+    Ok(None)
+}
+
+fn completion_runtime_stop_reason(
+    attempt_runtime_ns: u64,
+    attempt_base_runtime_ns: u64,
+    max_attempt_runtime: Duration,
+    max_runtime: Duration,
+) -> Option<StopReason> {
+    if attempt_runtime_ns as u128 >= max_attempt_runtime.as_nanos() {
+        return Some(StopReason::AttemptRuntimeLimit);
+    }
+    if attempt_base_runtime_ns as u128 + attempt_runtime_ns as u128 >= max_runtime.as_nanos() {
+        return Some(StopReason::LineageRuntimeLimit);
+    }
+    None
+}
+
+fn runtime_stop_error(reason: StopReason) -> TrainingError {
+    match reason {
+        StopReason::Requested => TrainingError::BudgetExhausted("stop_requested"),
+        StopReason::AttemptRuntimeLimit => TrainingError::BudgetExhausted("attempt_runtime"),
+        StopReason::LineageRuntimeLimit => TrainingError::BudgetExhausted("lineage_runtime"),
+        _ => TrainingError::InvalidConfiguration,
     }
 }
 
@@ -1262,6 +1372,9 @@ fn counter_json(c: CheckpointCounters) -> Value {
 
 fn budget_stop_reason(error: &TrainingError) -> Option<StopReason> {
     match error {
+        TrainingError::BudgetExhausted("stop_requested") => Some(StopReason::Requested),
+        TrainingError::BudgetExhausted("attempt_runtime") => Some(StopReason::AttemptRuntimeLimit),
+        TrainingError::BudgetExhausted("lineage_runtime") => Some(StopReason::LineageRuntimeLimit),
         TrainingError::BudgetExhausted("consumed_tokens") => Some(StopReason::ConsumedTokenLimit),
         TrainingError::BudgetExhausted("supervised_tokens") => {
             Some(StopReason::SupervisedTokenLimit)
@@ -3776,6 +3889,173 @@ mod tests {
             Some(TrainingError::InvalidIdentity)
         );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn validation_stops_before_reading_when_attempt_runtime_is_exhausted() {
+        let fixture = fixture();
+        let tokenizer = tokenizer();
+        let identity = identity(&tokenizer, &fixture);
+        let order = identity.data_order_identity();
+        let validation_order = identity.validation_order_identity();
+        let config = config(&fixture, 1, 2);
+        let root = root("validation-attempt-runtime-limit");
+        let mut trainer = Trainer::new(
+            &root,
+            identity.clone(),
+            config,
+            &tokenizer,
+            VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+            StopToken::new(),
+        )
+        .unwrap();
+        let mut validation = VecBatchSource::for_split(
+            batches(&fixture, "validation", &tokenizer),
+            validation_order,
+            Split::Validation,
+        );
+        validation.seek_to(1).unwrap();
+        trainer.attempt_started = Some(
+            Instant::now()
+                .checked_sub(trainer.config.limits().max_attempt_runtime() + Duration::from_secs(1))
+                .unwrap(),
+        );
+
+        let error = trainer.validate_once(&mut validation).unwrap_err();
+
+        assert_eq!(error, TrainingError::BudgetExhausted("attempt_runtime"));
+        assert_eq!(
+            budget_stop_reason(&error),
+            Some(StopReason::AttemptRuntimeLimit)
+        );
+        assert_eq!(validation.cursor(), 1);
+        assert_eq!(trainer.counters.validation_supervised_tokens, 0);
+        drop(trainer);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completed_schedule_reports_attempt_or_lineage_runtime_overrun() {
+        assert_eq!(
+            completion_runtime_stop_reason(
+                Duration::from_secs(10).as_nanos() as u64,
+                0,
+                Duration::from_secs(10),
+                Duration::from_secs(20),
+            ),
+            Some(StopReason::AttemptRuntimeLimit)
+        );
+        assert_eq!(
+            completion_runtime_stop_reason(
+                Duration::from_secs(2).as_nanos() as u64,
+                Duration::from_secs(18).as_nanos() as u64,
+                Duration::from_secs(10),
+                Duration::from_secs(20),
+            ),
+            Some(StopReason::LineageRuntimeLimit)
+        );
+        assert_eq!(
+            completion_runtime_stop_reason(
+                Duration::from_secs(9).as_nanos() as u64,
+                Duration::from_secs(10).as_nanos() as u64,
+                Duration::from_secs(10),
+                Duration::from_secs(20),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn resume_rejects_valid_checkpoint_tail_mismatch_before_source_seek() {
+        use std::{cell::Cell, rc::Rc};
+
+        struct SeekTrackingSource {
+            inner: VecBatchSource,
+            seek_calls: Rc<Cell<usize>>,
+        }
+
+        impl BatchSource for SeekTrackingSource {
+            fn next_batch(&mut self) -> Result<Option<Batch>> {
+                self.inner.next_batch()
+            }
+
+            fn cursor(&self) -> u64 {
+                self.inner.cursor()
+            }
+
+            fn seek_to(&mut self, cursor: u64) -> Result<()> {
+                self.seek_calls.set(self.seek_calls.get() + 1);
+                self.inner.seek_to(cursor)
+            }
+
+            fn split(&self) -> Split {
+                self.inner.split()
+            }
+
+            fn order_identity(&self) -> [u8; 32] {
+                self.inner.order_identity()
+            }
+
+            fn tail_policy(&self) -> Tail {
+                self.inner.tail_policy()
+            }
+
+            fn reserved_memory_bytes(&self) -> Result<usize> {
+                self.inner.reserved_memory_bytes()
+            }
+        }
+
+        let fixture = fixture();
+        let tokenizer = tokenizer();
+        let identity = identity(&tokenizer, &fixture);
+        let config = config(&fixture, 1, 2);
+        let order = identity.data_order_identity();
+        let root = root("resume-tail-policy-mismatch");
+        let trainer = Trainer::new(
+            &root,
+            identity.clone(),
+            config,
+            &tokenizer,
+            VecBatchSource::new(batches(&fixture, "train", &tokenizer), order),
+            StopToken::new(),
+        )
+        .unwrap();
+        let step_zero = CheckpointCodec::load(&root, &identity, config, &tokenizer).unwrap();
+        assert_eq!(step_zero.optimizer_step, 0);
+        assert_eq!(step_zero.tail_policy, Tail::Drop);
+        let mismatched_snapshot = CheckpointSnapshot::new(
+            &identity,
+            config,
+            trainer.model(),
+            trainer.optimizer(),
+            step_zero.counters,
+            Tail::Pad,
+        )
+        .unwrap();
+        CheckpointCodec::write_atomic(&root, &mismatched_snapshot).unwrap();
+        drop(trainer);
+
+        let seek_calls = Rc::new(Cell::new(0));
+        let mut source = VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
+        source.seek_to(1).unwrap();
+        let source = SeekTrackingSource {
+            inner: source,
+            seek_calls: Rc::clone(&seek_calls),
+        };
+        let error = Trainer::resume(
+            &root,
+            identity,
+            config,
+            &tokenizer,
+            source,
+            StopToken::new(),
+        )
+        .err()
+        .unwrap();
+
+        assert_eq!(error, TrainingError::Checkpoint("tail_policy_mismatch"));
+        assert_eq!(seek_calls.get(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 

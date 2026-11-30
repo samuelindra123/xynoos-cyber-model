@@ -27,7 +27,7 @@ pub use evaluation::{
 };
 pub use inference::{
     DecodingStrategy, FinishReason, GenerationRequest, GenerationResult, InferenceError,
-    InferenceLimits, NativeInferenceModel,
+    InferenceLimits, NativeInferenceModel, ScoredNextToken, TokenScoringResult,
 };
 pub use journal::{JournalProgress, RunJournal};
 pub use memory::{MemoryPhase, TrainingMemoryPlan, TrainingRunBudget};

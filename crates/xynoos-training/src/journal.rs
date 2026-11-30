@@ -159,7 +159,7 @@ impl RunJournal {
     /// Reserve at most one attempt's full runtime before admitting any work.
     /// A crash leaves the reservation in the journal and resume charges it in
     /// full, so process restarts cannot refund unrecorded runtime.
-    pub fn begin_attempt(&mut self) -> Result<()> {
+    pub fn begin_attempt(&mut self) -> Result<Instant> {
         if self.attempt_started.is_some() || self.progress.reserved_runtime_ns != 0 {
             return Err(TrainingError::InvalidConfiguration);
         }
@@ -175,8 +175,13 @@ impl RunJournal {
         self.attempt_base_runtime_ns = self.progress.active_runtime_ns;
         self.attempt_reservation_ns = reservation;
         self.progress.reserved_runtime_ns = reservation;
-        self.attempt_started = Some(Instant::now());
-        self.persist()
+        // Return the exact clock origin used by the durable journal. The
+        // trainer uses it for admission and reporting so reservation I/O is
+        // included in both runtime limits.
+        let started = Instant::now();
+        self.attempt_started = Some(started);
+        self.persist()?;
+        Ok(started)
     }
 
     /// Persist cumulative input, supervision, work, and current active-time
@@ -468,7 +473,8 @@ mod tests {
         let digest = [0x6b; 32];
         let mut journal =
             RunJournal::open(&root, digest, CheckpointCounters::default(), limits()).unwrap();
-        journal.begin_attempt().unwrap();
+        let attempt_started = journal.begin_attempt().unwrap();
+        assert_eq!(journal.attempt_started, Some(attempt_started));
         journal.precharge_microbatch(32, 20, 300).unwrap();
         let pre_crash = journal.progress();
         assert_eq!(pre_crash.attempted_consumed_tokens, 32);

@@ -1,40 +1,37 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** TASK 007 native inference is implemented and independently reviewed; continue Objective A data remediation and experiment/provider qualification.
+**Current milestone:** TASK 006-I scientific/provider preparation and engine consolidation. The v4 data, threshold, and baseline review passed; local I3 package-integrity preparation is complete. Training and off-host transfer remain authorization-gated.
 
-**Exact source:** `ca77170b6ae02bcea48d26dace558ac07b9a881e`
+**TASK 006-I source candidate:** `feat/task-006-i-objective-a-v4-pilot`, implementation revision `d6588a692085d347ad3534547022e760dff91556` (the current branch adds protocol-status documentation only).
+**TASK 006-I3 source candidate:** `feat/task-006-i3-checkpoint-transfer-prep`, implementation revision `7b67c51f898755adcd8c2c3b2029461240fe3af6`.
+**Independent reviews:** v4 source/data/threshold PASS at `2d6fcf0cd26de0c54dc7fcdb18ffe53b23e76844`; I3 transfer-manifest PASS at `7b67c51f898755adcd8c2c3b2029461240fe3af6`.
+**Draft PRs:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), based on TASK 007; [#35 — private checkpoint transfer integrity controls](https://github.com/samuelindra123/xynoos-cyber-model/pull/35), stacked on PR #34.
 
-**Active branch:** `feat/task-007-native-inference`
+## Verified evidence
 
-**Draft PR:** [#33](https://github.com/samuelindra123/xynoos-cyber-model/pull/33), based on the TASK 006-H3 candidate branch.
+- TASK 006-H2 checkpoint acceptance passed independent review at `58cfa47498adffdfb2b0991982d043e3c56e2338` with exact Foundation CI [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477). Journal runtime-overrun correction passed separate review and exact CI at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`.
+- Objective A v4 source/data/threshold review passed at `2d6fcf0`. Exact Foundation CI [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed 214 checks in debug and release; docs-only head `d6588a6` passed [46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894). This branch corrects the protocol's prior stale pending status; CI for the corrected head is pending.
+- TASK 006-I3 uses a standard-library local inventory tool and 17 synthetic-only tests. It binds source/config/dataset/tokenizer identity and canonical SHA-256 file inventory, anchors traversal/publication to verified directory descriptors, enforces owner-only permissions and byte/entry caps, and rejects transient state, FIFO substitution, and bounded-read violations. Exact Foundation CI [46362401863](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46362401863) and independent review passed at `7b67c51`. No remote transfer or checkpoint restore was claimed.
+- TASK 007 inference candidate and synthetic software-path evidence are in [the qualification report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md). It reports native CPU load/generation with a zero-update synthetic checkpoint. No trained model or optimizer update exists.
 
-**Exact-head Foundation CI:** [run 46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348) passed all steps and 205 debug/release checks at the exact source above.
+## Objective A v4 identity and limits
 
-## Completed
+- Dataset ID: `c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523`; manifest SHA-256: `83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1`; task-index SHA-256: `5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e`.
+- Native tokenizer SHA-256: `b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73`; fit-record SHA-256: `c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f`.
+- Corpus has 268 train, 195 validation, and 105 public-test supervised targets. The test split is visible and is a diagnostic, not an untouched holdout.
+- Seed-107 unchanged-weight baseline: completion NLL `5.743580482139373`; full-sequence CE `5.754247577373798` over 195 validation targets; greedy accuracy `0/12`. Frozen completion-NLL threshold is `5.169222433925436`. Baseline CI [46357502301](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46357502301) reproduced metrics in both profiles.
+- Step-zero scorer measured `509,742,597` bounded work units, `42,538,860` owned-memory bytes, and a `10,977,899`-byte checkpoint. Debug/release process `VmHWM` was `53,411,840` / `51,945,472` bytes. Full candidate training runtime and throughput remain unqualified because experiment optimizer updates are not authorized.
+- The current 14-update candidate's conservative work envelope is `7,440,236,560` units under the existing `8,000,000,000` limit. Exact provider-time qualification still requires three measurements of the complete workload; these must not be disguised as software tests.
 
-- **TASK 006-H2:** independent initial-checkpoint and process-recovery acceptance passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`; report: `TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md`; exact-head CI: [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477).
-- **TASK 006-H3:** journal runtime-overrun recovery defect was reproduced and narrowly fixed; separate review and exact-head CI passed at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`, run [46279202542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46279202542). PR #32 remains a draft.
-- **TASK 007-A–D candidate:** native checkpoint loading, loss-free forward execution, greedy/sampled autoregressive generation, bounded CLI, identity checks, and synthetic zero-update process verification are implemented. Separate read-only review passed code revision `9b11e64d014cb287710de4a302c6b2890155298d`; latest change `ca77170` is documentation-only. Report: `TASK-007-NATIVE-INFERENCE-QUALIFICATION.md`.
-- The synthetic inference control used 10,977,899 checkpoint bytes, 208,124,563 work units, a 41,994,215-byte reported inference bound, 20,140,032-byte process VM high-water sample, and 1.926 generated tokens/second over one three-token local run. These are local random-weight software-control measurements, not a trained-model or provider claim.
-- Current CLI fixes cover remaining-deadline admission, project memory ceilings, original runtime-cap validation, separate inference status marker plus shared `.run.lock`, lock-safe stdout, failure-report ownership, digest-field compatibility, and subcommand help.
-- No actual optimizer update, training workflow dispatch, Colab runtime, private artifact transfer, merge, owner acceptance, or model release occurred.
+## Authorization and remaining gates
 
-## Current findings and gates
+- TASK 006-I pilot admission still requires complete workload measurements, a final immutable config/source bundle, owner engine acceptance, private recovery authorization, and explicit authorization for the specific experiment.
+- TASK 006-I3 prepares only local manifests. No private destination was approved and no upload, download, Colab runtime, or remote recovery exercise occurred.
+- TASK 006-I4 inspection found the candidate workflow binds source revision, config digest, and task-index digest through external dispatch inputs and clean checkout/ancestry checks. This avoids self-referential commit hashing. `.github/workflows/train-cpu.yml` is absent from `origin/main`, so the default branch cannot dispatch it.
+- No PR was merged, `main` was not modified, no paid compute was used, no Objective A optimizer update ran, and no trained weights exist.
 
-- **I1 data review:** Objective A v3 remains a software control, not a suitable rule-learning pilot. Independent review found a semantic progression collision across all splits: `oa3-019` (start 34), `oa3-038` (start 2), and `oa3-058` (start 50), all step 3 and target `v11` modulo 16. The audit hashes raw starts and misses equivalence. Family-contiguous order also biases partial prefixes, and public-test parity labels correlate perfectly with its two prompt templates. The test was already observed in a baseline. Prepare a separately identified, semantically grouped and prefix-balanced synthetic revision; do not alter the historical v3 bundle.
-- **I2 resource qualification:** the historical v3 two-update partial-validation control consumed 825,200,872 units; its 24-update projection is 9,902,410,464 before complete baseline/validation coverage. The separate v2 24-update ceiling estimate is also retired. Recalculate complete workload costs against the current 8B cap; do not run optimizer rehearsals, increase caps, or claim capacity from one projection.
-- **I3 persistence:** local process recovery is verified. No private off-host destination, transfer interruption, remote digest, restore, or cleanup exercise is authorized or verified. The public Actions artifact path excludes weights and is not private storage.
-- **I4 provider:** bounded Foundation CI is active and passed for inference. `train-cpu.yml` is on the default branch with a manual authorization input and bounded cleanup, but its current requirement that a repository config contain the same commit SHA dispatched by the workflow is self-referential. Replace it with a verifiable external source-revision binding before treating the training workflow as usable.
-- **Engine acceptance:** TASK 006 dependent PRs remain drafts; main remains `32eca2b900c4f7a88294f7a24a5dfae0604ae798`. No engine owner acceptance or merge authorization exists. PR #33 and all historical dependency PRs remain candidates.
-- **Training:** no immutable accepted experiment bundle or run-specific training authorization exists. No training dispatch is permitted.
+## Next executable actions
 
-## Dependencies and authorization
-
-- H2 → conditional H3 (completed) → engine consolidation and owner acceptance (pending).
-- Corrected synthetic data and scientific protocol → full resource/workload qualification → private persistence and provider readiness → immutable experiment bundle → explicit owner dispatch authorization → first training.
-- Native inference was independently eligible and can continue without training. Synthetic weights must never be described as learned.
-- Repository inspection, synthetic data preparation, source implementation, focused tests, commits, pushes, draft PRs, and bounded Foundation CI are authorized. Main modification, PR merges, optimizer updates for the first experiment, private transfers, Colab/paid compute, and releases remain unauthorized.
-
-## Next executable action
-
-Create a new Objective A synthetic revision that canonicalizes progression semantics before split assignment, uses unambiguous task prompts, balances family order and target/template combinations, and refits the tokenizer on train only. Add an independent audit for semantic-group leakage and exact prompt-rule consistency; obtain separate review. Then build a non-self-referential experiment-config materialization path and recalculate complete resource costs without optimizer updates. Continue engine consolidation and persistence/provider preparation in parallel where dependencies permit.
+1. Verify exact-head Foundation CI for the corrected TASK 006-I protocol status and keep PR #34 and #35 in draft.
+2. Continue TASK 006-A engine consolidation and eligible TASK 007 inference verification on reviewable branches.
+3. After the final accepted source/config identities are established, prepare the immutable run bundle, exact dispatch command, and owner-approval statement. Keep training dispatch, private transfer, Colab, paid compute, merge, and release behind their explicit owner authorization gates.

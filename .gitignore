@@ -34,6 +34,15 @@
 !/datasets/task006-objective-a-v3/task-index.json
 !/datasets/task006-objective-a-v3/payload/
 !/datasets/task006-objective-a-v3/payload/oa3-*.txt
+!/datasets/task006-objective-a-v4/
+!/datasets/task006-objective-a-v4/manifest.json
+!/datasets/task006-objective-a-v4/sources.jsonl
+!/datasets/task006-objective-a-v4/documents.jsonl
+!/datasets/task006-objective-a-v4/tokenizer-fit.jsonl
+!/datasets/task006-objective-a-v4/tokenizer.tsv
+!/datasets/task006-objective-a-v4/task-index.json
+!/datasets/task006-objective-a-v4/payload/
+!/datasets/task006-objective-a-v4/payload/oa4-*.txt
 /experiments/**/outputs/
 /benchmarks/results/
 *.model

@@ -157,7 +157,7 @@ fn write_step_zero_control(config_path: &Path, data_root: &Path, artifact_root: 
             sequence_length: 32,
             stride: 32,
             batch_size: 1,
-            tail: Tail::Drop,
+            tail: Tail::Pad,
             pad_final_batch: false,
         },
         boundaries: Boundaries {
@@ -233,6 +233,7 @@ fn write_step_zero_control(config_path: &Path, data_root: &Path, artifact_root: 
         &model,
         &optimizer,
         CheckpointCounters::default(),
+        Tail::Pad,
     )
     .unwrap();
     let checkpoint_sha = CheckpointCodec::write_atomic(artifact_root, &snapshot)
