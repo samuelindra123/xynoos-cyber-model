@@ -110,10 +110,11 @@ Provider-side interrupted-upload recovery has **not** been tested.
 local staging package. It binds a canonical, deterministic file inventory to
 an experiment ID, source commit, config digest, dataset ID, tokenizer digest,
 and an externally pinned SHA-256 of the manifest. It rejects broad file or
-directory permissions, symlinks, hard links, special files, transient process
-state, unsafe paths, extra or missing files, changed bytes, and packages over
-32 MiB (a caller may choose a lower cap). It uses only Python's standard
-library and performs no network transfer or encryption.
+directory permissions, symlinks, hard links, special files, hidden or
+transient process state, unsafe paths, extra or missing files, changed bytes,
+and recovery payloads over 32 MiB (a caller may choose a lower cap). The
+separate canonical manifest is limited to 1 MiB. It uses only Python's
+standard library and performs no network transfer or encryption.
 
 Prepare a new mode-`0700` directory outside the Git checkout, copy the stopped
 run's immutable recovery set into it with mode-`0600` files and mode-`0700`
@@ -149,10 +150,12 @@ Only after that passes should the native training CLI run `status` and
 proves byte inventory and declared identity; it does not itself prove
 checkpoint compatibility, successful restoration, or resumability.
 
-Nine standard-library tests use temporary synthetic files and verify
+Fourteen standard-library tests use temporary synthetic files and verify
 deterministic manifest generation, synthetic copy verification, byte changes,
-missing/extra files, identity and digest mismatch, size admission, symlink and
-hard-link rejection, permissions, transient-state rejection, and canonical
+missing/extra files, identity and digest mismatch, size and entry admission,
+bounded reads during concurrent file growth, descriptor-anchored publication,
+symlink and hard-link rejection, owner-only permissions under a restrictive
+umask, transient lock/staging-state rejection, CLI behavior, and canonical
 JSON. They are part of Foundation CI. No project checkpoint or trained weight
 was used for this control.
 

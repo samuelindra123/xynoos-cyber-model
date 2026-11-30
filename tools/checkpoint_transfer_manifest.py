@@ -23,7 +23,6 @@ MAX_FILE_COUNT = 512
 MAX_ENTRY_COUNT = 1024
 MAX_PATH_DEPTH = 16
 MAX_MANIFEST_BYTES = 1024 * 1024
-LIFECYCLE_FILES = {".run.lock", "process.pid", "stop.request"}
 HEX_40 = re.compile(r"^[0-9a-f]{40}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 EXPERIMENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -60,20 +59,52 @@ def validate_identity(identity):
     return identity
 
 
+def open_directory_path_without_symlinks(path):
+    if not path.is_absolute():
+        raise TransferManifestError("recovery root could not be anchored")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    try:
+        descriptor = os.open(os.sep, flags)
+        for component in path.parts[1:]:
+            child = os.open(component, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except OSError as error:
+        if "descriptor" in locals():
+            os.close(descriptor)
+        raise TransferManifestError("recovery root contains an unsafe path component") from error
+
+
 def checked_root(root, *, write=False):
     root = Path(root)
+    descriptor = None
     try:
-        info = root.lstat()
+        named_info = root.lstat()
+        if not stat.S_ISDIR(named_info.st_mode) or stat.S_ISLNK(named_info.st_mode):
+            raise TransferManifestError("recovery root must be a real directory")
+        resolved = root.resolve(strict=True)
+        descriptor = open_directory_path_without_symlinks(resolved)
+        info = os.fstat(descriptor)
     except OSError as error:
+        if descriptor is not None:
+            os.close(descriptor)
         raise TransferManifestError("recovery root is unavailable") from error
-    if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
-        raise TransferManifestError("recovery root must be a real directory")
+    except RuntimeError as error:
+        if descriptor is not None:
+            os.close(descriptor)
+        raise TransferManifestError("recovery root could not be resolved safely") from error
+    if (named_info.st_dev, named_info.st_ino) != (info.st_dev, info.st_ino):
+        os.close(descriptor)
+        raise TransferManifestError("recovery root changed while being opened")
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        os.close(descriptor)
         raise TransferManifestError("recovery root must be owner-controlled")
     required = 0o500 | (0o200 if write else 0)
     if stat.S_IMODE(info.st_mode) & required != required:
+        os.close(descriptor)
         raise TransferManifestError("recovery root lacks required owner permissions")
-    return root
+    return descriptor
 
 
 def validate_component(name):
@@ -112,10 +143,10 @@ def checked_file(info):
         raise TransferManifestError("recovery package contains an unsafe file")
 
 
-def hash_file(path, expected_info):
+def hash_file_at(directory_fd, name, expected_info):
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(path, flags)
+        descriptor = os.open(name, flags, dir_fd=directory_fd)
         with os.fdopen(descriptor, "rb", closefd=True) as source:
             before = os.fstat(source.fileno())
             checked_file(before)
@@ -126,48 +157,71 @@ def hash_file(path, expected_info):
                 raise TransferManifestError("recovery package changed while being inspected")
             digest = hashlib.sha256()
             size = 0
-            while chunk := source.read(1024 * 1024):
+            while True:
+                remaining = expected_info.st_size - size
+                chunk = source.read(min(1024 * 1024, remaining + 1))
+                if not chunk:
+                    break
                 size += len(chunk)
+                if size > expected_info.st_size:
+                    raise TransferManifestError("recovery package file grew while being inspected")
                 digest.update(chunk)
             after = os.fstat(source.fileno())
     except OSError as error:
         raise TransferManifestError("recovery package file could not be read safely") from error
     identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
     identity_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-    if identity_before != identity_after or size != before.st_size:
+    if (
+        identity_before != identity_after
+        or size != before.st_size
+        or size != expected_info.st_size
+    ):
         raise TransferManifestError("recovery package changed while being inspected")
     return size, digest.hexdigest()
 
 
-def collect_files(root, max_total_bytes):
+def collect_files(root_fd, max_total_bytes):
     entries = []
     total_bytes = 0
     total_entries = 0
 
-    def visit(directory, relative_parts):
+    def visit(directory_fd, relative_parts):
         nonlocal total_bytes, total_entries
         try:
-            with os.scandir(directory) as iterator:
+            with os.scandir(directory_fd) as iterator:
                 for child in iterator:
+                    name = child.name
+                    if not relative_parts and name == MANIFEST_NAME:
+                        continue
+                    validate_component(name)
+                    if name.startswith(".") or name in {"process.pid", "stop.request"}:
+                        raise TransferManifestError("recovery package contains hidden or transient process state")
                     total_entries += 1
                     if total_entries > MAX_ENTRY_COUNT:
                         raise TransferManifestError("recovery package contains too many entries")
-                    validate_component(child.name)
-                    relative = relative_parts + (child.name,)
+                    relative = relative_parts + (name,)
                     if len(relative) > MAX_PATH_DEPTH:
                         raise TransferManifestError("recovery package path is too deep")
                     relative_path = PurePosixPath(*relative).as_posix()
-                    if relative_path == MANIFEST_NAME:
-                        continue
-                    if child.name.startswith(TEMP_PREFIX) or child.name in LIFECYCLE_FILES:
-                        raise TransferManifestError("recovery package contains transient process state")
                     try:
-                        info = child.stat(follow_symlinks=False)
+                        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                     except OSError as error:
                         raise TransferManifestError("recovery package entry could not be inspected") from error
                     if stat.S_ISDIR(info.st_mode):
                         checked_directory(info)
-                        visit(Path(child.path), relative)
+                        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+                        try:
+                            child_fd = os.open(name, flags, dir_fd=directory_fd)
+                        except OSError as error:
+                            raise TransferManifestError("recovery package directory changed while opening") from error
+                        try:
+                            opened_info = os.fstat(child_fd)
+                            checked_directory(opened_info)
+                            if (opened_info.st_dev, opened_info.st_ino) != (info.st_dev, info.st_ino):
+                                raise TransferManifestError("recovery package directory changed while opening")
+                            visit(child_fd, relative)
+                        finally:
+                            os.close(child_fd)
                         continue
                     checked_file(info)
                     if info.st_size < 0 or info.st_size > max_total_bytes:
@@ -175,26 +229,26 @@ def collect_files(root, max_total_bytes):
                     total_bytes += info.st_size
                     if total_bytes > max_total_bytes:
                         raise TransferManifestError("recovery package exceeds the byte limit")
-                    size, digest = hash_file(Path(child.path), info)
+                    size, digest = hash_file_at(directory_fd, name, info)
                     entries.append({"path": relative_path, "size_bytes": size, "sha256": digest})
                     if len(entries) > MAX_FILE_COUNT:
                         raise TransferManifestError("recovery package contains too many files")
         except OSError as error:
             raise TransferManifestError("recovery package directory could not be read") from error
 
-    visit(root, ())
+    visit(root_fd, ())
     entries.sort(key=lambda entry: entry["path"])
     return entries, total_bytes
 
 
-def manifest_digest(path):
+def manifest_digest_at(root_fd):
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        info = path.lstat()
+        info = os.stat(MANIFEST_NAME, dir_fd=root_fd, follow_symlinks=False)
         checked_file(info)
         if info.st_size > MAX_MANIFEST_BYTES:
             raise TransferManifestError("transfer manifest is too large")
-        descriptor = os.open(path, flags)
+        descriptor = os.open(MANIFEST_NAME, flags, dir_fd=root_fd)
         with os.fdopen(descriptor, "rb", closefd=True) as source:
             before = os.fstat(source.fileno())
             checked_file(before)
@@ -214,10 +268,9 @@ def manifest_digest(path):
     return raw, hashlib.sha256(raw).hexdigest()
 
 
-def write_manifest(root, content):
-    target = root / MANIFEST_NAME
+def write_manifest(root_fd, content):
     try:
-        existing = target.lstat()
+        existing = os.stat(MANIFEST_NAME, dir_fd=root_fd, follow_symlinks=False)
     except FileNotFoundError:
         existing = None
     except OSError as error:
@@ -225,27 +278,24 @@ def write_manifest(root, content):
     if existing is not None:
         checked_file(existing)
 
-    temporary = root / (TEMP_PREFIX + secrets.token_hex(12))
+    temporary = TEMP_PREFIX + secrets.token_hex(12)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = None
     try:
-        descriptor = os.open(temporary, flags, 0o600)
+        descriptor = os.open(temporary, flags, 0o600, dir_fd=root_fd)
+        os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "wb", closefd=True) as destination:
             descriptor = None
             destination.write(content)
             destination.flush()
             os.fsync(destination.fileno())
-        os.replace(temporary, target)
-        directory_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        os.replace(temporary, MANIFEST_NAME, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+        os.fsync(root_fd)
     except OSError as error:
         if descriptor is not None:
             os.close(descriptor)
         try:
-            temporary.unlink()
+            os.unlink(temporary, dir_fd=root_fd)
         except FileNotFoundError:
             pass
         raise TransferManifestError("transfer manifest could not be published safely") from error
@@ -255,14 +305,17 @@ def create_manifest(root, identity, max_total_bytes=MAX_TOTAL_BYTES):
     validate_identity(identity)
     if not 0 < max_total_bytes <= MAX_TOTAL_BYTES:
         raise TransferManifestError("byte limit must be within the supported maximum")
-    root = checked_root(root, write=True)
-    files, total = collect_files(root, max_total_bytes)
-    payload = {"schema_version": 1, "identity": identity, "files": files, "total_bytes": total}
-    content = canonical_json(payload)
-    if len(content) > MAX_MANIFEST_BYTES:
-        raise TransferManifestError("transfer manifest is too large")
-    write_manifest(root, content)
-    return hashlib.sha256(content).hexdigest(), len(files), total
+    root_fd = checked_root(root, write=True)
+    try:
+        files, total = collect_files(root_fd, max_total_bytes)
+        payload = {"schema_version": 1, "identity": identity, "files": files, "total_bytes": total}
+        content = canonical_json(payload)
+        if len(content) > MAX_MANIFEST_BYTES:
+            raise TransferManifestError("transfer manifest is too large")
+        write_manifest(root_fd, content)
+        return hashlib.sha256(content).hexdigest(), len(files), total
+    finally:
+        os.close(root_fd)
 
 
 def validate_manifest_payload(payload, identity):
@@ -289,7 +342,10 @@ def validate_manifest_payload(payload, identity):
             raise TransferManifestError("transfer manifest contains an invalid path")
         for component in pure_path.parts:
             validate_component(component)
-        if path == MANIFEST_NAME or any(part in LIFECYCLE_FILES for part in pure_path.parts):
+        if path == MANIFEST_NAME or any(
+            part.startswith(".") or part in {"process.pid", "stop.request"}
+            for part in pure_path.parts
+        ):
             raise TransferManifestError("transfer manifest contains forbidden process state")
         if previous is not None and path <= previous:
             raise TransferManifestError("transfer manifest file list is not uniquely sorted")
@@ -307,21 +363,24 @@ def verify_manifest(root, expected_manifest_sha256, identity, max_total_bytes=MA
         raise TransferManifestError("expected manifest SHA-256 is invalid")
     if not 0 < max_total_bytes <= MAX_TOTAL_BYTES:
         raise TransferManifestError("byte limit must be within the supported maximum")
-    root = checked_root(root)
-    raw, observed_sha = manifest_digest(root / MANIFEST_NAME)
-    if not hmac.compare_digest(observed_sha, expected_manifest_sha256):
-        raise TransferManifestError("transfer manifest SHA-256 mismatch")
+    root_fd = checked_root(root)
     try:
-        payload = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TransferManifestError("transfer manifest JSON is invalid") from error
-    if canonical_json(payload) != raw:
-        raise TransferManifestError("transfer manifest is not canonical JSON")
-    validate_manifest_payload(payload, identity)
-    files, total = collect_files(root, max_total_bytes)
-    if files != payload["files"] or total != payload["total_bytes"]:
-        raise TransferManifestError("recovery package inventory or file digest mismatch")
-    return observed_sha, len(files), total
+        raw, observed_sha = manifest_digest_at(root_fd)
+        if not hmac.compare_digest(observed_sha, expected_manifest_sha256):
+            raise TransferManifestError("transfer manifest SHA-256 mismatch")
+        try:
+            payload = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise TransferManifestError("transfer manifest JSON is invalid") from error
+        if canonical_json(payload) != raw:
+            raise TransferManifestError("transfer manifest is not canonical JSON")
+        validate_manifest_payload(payload, identity)
+        files, total = collect_files(root_fd, max_total_bytes)
+        if files != payload["files"] or total != payload["total_bytes"]:
+            raise TransferManifestError("recovery package inventory or file digest mismatch")
+        return observed_sha, len(files), total
+    finally:
+        os.close(root_fd)
 
 
 def add_identity_arguments(parser):
