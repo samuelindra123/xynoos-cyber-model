@@ -200,6 +200,7 @@ class CheckpointTransferManifestTests(unittest.TestCase):
         root_fd = transfer_manifest.checked_root(self.root)
         original_fdopen = os.fdopen
         observed_read_sizes = []
+        observed_file_offsets = []
 
         class GrowingReader:
             def __init__(self, stream):
@@ -221,10 +222,14 @@ class CheckpointTransferManifestTests(unittest.TestCase):
                     with path.open("ab") as output:
                         output.write(b"x" * 4096)
                     self.grown = True
-                return self.stream.read(size)
+                result = self.stream.read(size)
+                observed_file_offsets.append(os.lseek(self.fileno(), 0, os.SEEK_CUR))
+                return result
 
-        def wrap_fd(descriptor, mode, closefd=True):
-            return GrowingReader(original_fdopen(descriptor, mode, closefd=closefd))
+        def wrap_fd(descriptor, mode, buffering=-1, closefd=True):
+            return GrowingReader(
+                original_fdopen(descriptor, mode, buffering=buffering, closefd=closefd)
+            )
 
         try:
             with mock.patch.object(transfer_manifest.os, "fdopen", side_effect=wrap_fd):
@@ -233,6 +238,79 @@ class CheckpointTransferManifestTests(unittest.TestCase):
         finally:
             os.close(root_fd)
         self.assertEqual(observed_read_sizes, [expected_info.st_size + 1])
+        self.assertEqual(observed_file_offsets, [expected_info.st_size + 1])
+
+    def test_payload_fifo_replacement_fails_without_blocking(self):
+        script = """
+import os, sys
+from pathlib import Path
+from unittest import mock
+import tools.checkpoint_transfer_manifest as transfer
+
+root = Path(sys.argv[1])
+root_fd = transfer.checked_root(root)
+real_open = os.open
+def replace_with_fifo(name, flags, *args, **kwargs):
+    if name == "experiment.json" and kwargs.get("dir_fd") == root_fd:
+        os.unlink(name, dir_fd=root_fd)
+        os.mkfifo(name, 0o600, dir_fd=root_fd)
+    return real_open(name, flags, *args, **kwargs)
+try:
+    with mock.patch.object(transfer.os, "open", side_effect=replace_with_fifo):
+        try:
+            transfer.collect_files(root_fd, transfer.MAX_TOTAL_BYTES)
+        except transfer.TransferManifestError:
+            print("rejected")
+        else:
+            raise SystemExit("FIFO was accepted")
+finally:
+    os.close(root_fd)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(self.root)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertEqual(result.stdout.strip(), "rejected")
+
+    def test_manifest_fifo_replacement_fails_without_blocking(self):
+        self.create()
+        script = """
+import os, sys
+from pathlib import Path
+from unittest import mock
+import tools.checkpoint_transfer_manifest as transfer
+
+root_fd = transfer.checked_root(Path(sys.argv[1]))
+real_open = os.open
+def replace_with_fifo(name, flags, *args, **kwargs):
+    if name == transfer.MANIFEST_NAME and kwargs.get("dir_fd") == root_fd:
+        os.unlink(name, dir_fd=root_fd)
+        os.mkfifo(name, 0o600, dir_fd=root_fd)
+    return real_open(name, flags, *args, **kwargs)
+try:
+    with mock.patch.object(transfer.os, "open", side_effect=replace_with_fifo):
+        try:
+            transfer.manifest_digest_at(root_fd)
+        except transfer.TransferManifestError:
+            print("rejected")
+        else:
+            raise SystemExit("FIFO was accepted")
+finally:
+    os.close(root_fd)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(self.root)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertEqual(result.stdout.strip(), "rejected")
 
     def test_manifest_mode_is_owner_only_even_under_restrictive_umask(self):
         previous_umask = os.umask(0o777)

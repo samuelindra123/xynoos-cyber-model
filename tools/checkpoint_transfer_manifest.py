@@ -144,10 +144,15 @@ def checked_file(info):
 
 
 def hash_file_at(directory_fd, name, expected_info):
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | os.O_NONBLOCK
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
         descriptor = os.open(name, flags, dir_fd=directory_fd)
-        with os.fdopen(descriptor, "rb", closefd=True) as source:
+        with os.fdopen(descriptor, "rb", buffering=0, closefd=True) as source:
             before = os.fstat(source.fileno())
             checked_file(before)
             if (
@@ -242,14 +247,19 @@ def collect_files(root_fd, max_total_bytes):
 
 
 def manifest_digest_at(root_fd):
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | os.O_NONBLOCK
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
         info = os.stat(MANIFEST_NAME, dir_fd=root_fd, follow_symlinks=False)
         checked_file(info)
         if info.st_size > MAX_MANIFEST_BYTES:
             raise TransferManifestError("transfer manifest is too large")
         descriptor = os.open(MANIFEST_NAME, flags, dir_fd=root_fd)
-        with os.fdopen(descriptor, "rb", closefd=True) as source:
+        with os.fdopen(descriptor, "rb", buffering=0, closefd=True) as source:
             before = os.fstat(source.fileno())
             checked_file(before)
             if (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino):

@@ -150,14 +150,15 @@ Only after that passes should the native training CLI run `status` and
 proves byte inventory and declared identity; it does not itself prove
 checkpoint compatibility, successful restoration, or resumability.
 
-Fourteen standard-library tests use temporary synthetic files and verify
+Sixteen standard-library tests use temporary synthetic files and verify
 deterministic manifest generation, synthetic copy verification, byte changes,
 missing/extra files, identity and digest mismatch, size and entry admission,
-bounded reads during concurrent file growth, descriptor-anchored publication,
-symlink and hard-link rejection, owner-only permissions under a restrictive
-umask, transient lock/staging-state rejection, CLI behavior, and canonical
-JSON. They are part of Foundation CI. No project checkpoint or trained weight
-was used for this control.
+physically bounded unbuffered reads during concurrent file growth, nonblocking
+FIFO replacement rejection for payload and manifest, descriptor-anchored
+publication, symlink and hard-link rejection, owner-only permissions under a
+restrictive umask, transient lock/staging-state rejection, CLI behavior, and
+canonical JSON. They are part of Foundation CI. No project checkpoint or
+trained weight was used for this control.
 
 ## Retention
 
