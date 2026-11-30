@@ -974,6 +974,26 @@ def build():
             tag_category(task["tag"]),
         ),
     )
+    validation_masked_third_digit_preserve_short_lookup_accuracy = lookup_max_accuracy(
+        validation_rows,
+        lambda task: (
+            task["template_index"],
+            task["inputs"]["integer"]
+            if task["operand_decimal_digits"] < 3
+            else task["inputs"]["integer"] // 10,
+            tag_category(task["tag"]),
+        ),
+    )
+    validation_middle_parity_input_parity_fallback_lookup_accuracy = lookup_max_accuracy(
+        validation_rows,
+        lambda task: (
+            task["template_index"],
+            (task["inputs"]["integer"]
+             if task["operand_decimal_digits"] == 1
+             else task["inputs"]["integer"] // 10) % 2,
+            tag_category(task["tag"]),
+        ),
+    )
     validation_three_digit_masked_operand_tag_lookup_accuracy = lookup_max_accuracy(
         validation_three_digit_rows,
         lambda task: (
@@ -983,14 +1003,18 @@ def build():
         ),
     )
     validation_tagged_lookup_accuracies = {
-        "masked_operand_plus_tag_category": validation_masked_operand_tag_lookup_accuracy,
+        "masked_div10_operand_plus_tag_category": validation_masked_operand_tag_lookup_accuracy,
         "template_masked_operand_plus_tag_category": validation_masked_operand_template_tag_lookup_accuracy,
-        "template_middle_digit_parity_plus_tag_category": validation_middle_parity_template_tag_lookup_accuracy,
+        "template_middle_parity_constant_one_digit_fallback_plus_tag_category": validation_middle_parity_template_tag_lookup_accuracy,
+        "template_masked_third_digit_preserve_short_inputs_plus_tag_category": validation_masked_third_digit_preserve_short_lookup_accuracy,
+        "template_middle_parity_one_digit_input_parity_fallback_plus_tag_category": validation_middle_parity_input_parity_fallback_lookup_accuracy,
     }
     if (
         validation_masked_operand_tag_lookup_accuracy >= 11
         or validation_masked_operand_template_tag_lookup_accuracy >= 11
         or validation_middle_parity_template_tag_lookup_accuracy >= 11
+        or validation_masked_third_digit_preserve_short_lookup_accuracy >= 11
+        or validation_middle_parity_input_parity_fallback_lookup_accuracy >= 11
         or validation_three_digit_masked_operand_tag_lookup_accuracy > 4
     ):
         raise ValueError("validation admits a final-digit-ignoring feature lookup at the learning gate")

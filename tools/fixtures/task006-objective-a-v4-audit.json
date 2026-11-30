@@ -690,9 +690,11 @@
     "second_decimal_digit_with_short_input_fallback": 9
   },
   "validation_tagged_shortcut_lookup_max_accuracies": {
-    "masked_operand_plus_tag_category": 9,
+    "masked_div10_operand_plus_tag_category": 9,
     "template_masked_operand_plus_tag_category": 10,
-    "template_middle_digit_parity_plus_tag_category": 10
+    "template_masked_third_digit_preserve_short_inputs_plus_tag_category": 10,
+    "template_middle_parity_constant_one_digit_fallback_plus_tag_category": 10,
+    "template_middle_parity_one_digit_input_parity_fallback_plus_tag_category": 9
   },
   "validation_three_digit_masked_operand_tag_lookup_max_accuracy": 4,
   "validation_three_digit_middle_digit_parity_accuracy": 3,

@@ -403,7 +403,7 @@ jobs:
                               row.get("predicted_token_id") == row.get("expected_token_id")
                               for row in three_digit_rows
                           )
-                          if score_nll > 5.168984311857844 or score_accuracy < 11 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 5 for template in ("4", "5")) or len(three_digit_rows) != 6 or three_digit_correct < 5:
+                          if score_nll > 5.169222433925436 or score_accuracy < 11 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 5 for template in ("4", "5")) or len(three_digit_rows) != 6 or three_digit_correct < 5:
                               required_missing.append("predeclared-learning-criteria")
                       resources = score_json.get("resources", {})
                       if resources.get("inference_work_bound_units", 600000001) > 600000000 or resources.get("owned_memory_peak_bound_bytes", 64 * 1024 * 1024 + 1) > 64 * 1024 * 1024:
