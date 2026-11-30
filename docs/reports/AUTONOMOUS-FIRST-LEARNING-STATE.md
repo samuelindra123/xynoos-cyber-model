@@ -2,8 +2,8 @@
 
 **Current milestone:** TASK 006-I v4 remediation and exact-head verification, followed by eligible TASK 007 inference work.
 
-**Implementation branch:** `feat/task-006-i-objective-a-v4-pilot`  
-**Latest implementation commit:** `19cc94600fad14cee9a39958dac87bc46a2e4ae5`  
+**Implementation branch:** `feat/task-006-i-objective-a-v4-pilot`
+**Latest implementation commit:** `19cc94600fad14cee9a39958dac87bc46a2e4ae5`
 **Draft PR:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), based on `feat/task-007-native-inference`.
 
 ## Completed evidence
@@ -18,7 +18,7 @@
 
 ## Current verification and gates
 
-- Exact Foundation CI at the prior pushed head `67748cf1dac0a7589230db0e7e7c7555e24259f0` failed at Clippy. This revision fixes the stale checkpoint fixture and lint, uses the actual `type` field in validation events, checks the attempt runtime through final validation, records per-attempt runtime, and requires the held-out full-sequence validation event.
+- Exact Foundation CI at `eb4686be6402e3176fa3c4c6d0109545d11dc16b` stopped at Markdown hygiene because the state document used trailing spaces for hard line breaks. Remove those spaces; code and test jobs did not run. The previous pushed head `67748cf1dac0a7589230db0e7e7c7555e24259f0` had failed at Clippy; this revision fixes the stale checkpoint fixture and lint, uses the actual `type` field in validation events, checks the attempt runtime through final validation, records per-attempt runtime, and requires the held-out full-sequence validation event.
 - Checkpoint tail-policy production validation is implemented. The new regression writes a valid step-zero `Pad` checkpoint over a `Drop` source and proves resume returns `tail_policy_mismatch` before calling source seek. Fresh independent review is still required.
 - Exact scorer resource measurements for the revised dataset and Foundation CI at the current head are pending. The candidate limits remain 600M scorer work units, 64 MiB owned memory, 90 seconds per attempt, 120 seconds per lineage, and 8B total program work. No accepted engine ceiling has changed.
 - TASK 006-I source and data review, immutable final configuration binding, provider repetition, private storage authorization/recovery, engine owner acceptance, and a run-specific training authorization remain pending. The candidate workflow is not yet demonstrated dispatchable from the default branch.
@@ -26,8 +26,8 @@
 
 ## Next executable actions
 
-1. Push this candidate and state record; update draft PR #34 to the exact current head.
-2. Read exact-head Foundation CI. Resolve new deterministic failures only after identifying their cause.
+1. Push the Markdown hygiene correction; update draft PR #34 to the exact current head.
+2. Read the new exact-head Foundation CI. Resolve deterministic failures after identifying their cause.
 3. Request fresh independent review of the changed checkpoint/runtime code and the v4 dataset/scorer/workflow at the pushed head.
 4. Record current scorer resource results, then continue engine consolidation, persistence/provider preparation, and native inference work that does not require training authorization.
 5. Keep all pilot optimizer updates and private transfers behind their explicit authorization gates.
