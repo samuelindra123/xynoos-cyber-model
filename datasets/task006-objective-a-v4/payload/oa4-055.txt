@@ -1,1 +1,1 @@
-P=parity2(27) case c=odd
+P=parity2(5) case 8=odd

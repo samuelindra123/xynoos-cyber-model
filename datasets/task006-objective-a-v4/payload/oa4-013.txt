@@ -1,1 +1,1 @@
-parity2(73) case r=odd
+parity2(25) case 9=odd

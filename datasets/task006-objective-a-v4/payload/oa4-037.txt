@@ -1,1 +1,1 @@
-parity2(107) case 7=odd
+parity2(165) case r=odd

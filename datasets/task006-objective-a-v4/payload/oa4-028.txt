@@ -1,1 +1,1 @@
-parity2[246] case y=even
+parity2[125] case $=odd

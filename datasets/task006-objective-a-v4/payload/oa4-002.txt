@@ -1,1 +1,1 @@
-parity2:148 case ~=even
+parity2:98 case y=even

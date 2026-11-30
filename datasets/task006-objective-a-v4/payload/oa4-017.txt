@@ -1,1 +1,1 @@
-parity2(174) case s=even
+parity2(44) case w=even

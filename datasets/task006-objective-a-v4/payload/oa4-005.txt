@@ -1,1 +1,1 @@
-parity2(219) case @=odd
+parity2(9) case g=odd

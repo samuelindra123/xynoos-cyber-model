@@ -1,1 +1,1 @@
-parity(7) id o=odd
+parity(155) id }=odd

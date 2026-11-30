@@ -1,1 +1,1 @@
-parity2[21] case d=odd
+parity2[82] case (=even

@@ -1,1 +1,1 @@
-P=parity2(243) case .=odd
+P=parity2(61) case ]=odd

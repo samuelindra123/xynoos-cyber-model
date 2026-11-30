@@ -1,1 +1,1 @@
-parity2 n=1 case _=odd
+parity2 n=3 case @=odd

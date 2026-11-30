@@ -1,1 +1,1 @@
-parity2[160] case v=even
+parity2[27] case ^=odd

@@ -1,1 +1,1 @@
-parity2 109 case a=odd
+parity2 13 case 1=odd

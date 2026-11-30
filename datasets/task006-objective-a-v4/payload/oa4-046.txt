@@ -1,1 +1,1 @@
-parity-case[82] id g=even
+parity-case[92] id .=even

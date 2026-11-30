@@ -1,1 +1,1 @@
-parity2(60) case 5=even
+parity2(188) case /=even

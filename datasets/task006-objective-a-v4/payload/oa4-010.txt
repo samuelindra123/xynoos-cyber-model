@@ -1,1 +1,1 @@
-parity2:214 case f=even
+parity2:32 case 3=even

@@ -1,1 +1,1 @@
-parity2 116 case 8=even
+parity2 24 case j=even

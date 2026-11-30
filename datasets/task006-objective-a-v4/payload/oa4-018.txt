@@ -1,1 +1,1 @@
-parity2:164 case k=even
+parity2:10 case '=even

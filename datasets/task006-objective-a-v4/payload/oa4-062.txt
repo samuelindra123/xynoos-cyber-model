@@ -1,1 +1,1 @@
-parity2 n=134 case t=even
+parity2 n=218 case )=even

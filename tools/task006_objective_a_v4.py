@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "datasets/task006-objective-a-v4"
-SEED = "task006-objective-a-v4-parity-canonical-input-split-0"
+SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
 FAMILIES = ("parity",)
 SPLITS = ("train", "validation", "test")
 COUNTS = {"train": 40, "validation": 12, "test": 12}
@@ -22,6 +22,22 @@ TAG_POOLS = {
     "letter": tuple(string.ascii_lowercase),
     "digit": tuple(string.digits),
     "punctuation": tuple(char for char in string.punctuation if char not in "=:->"),
+}
+TEMPLATE_LENGTH_QUOTAS = {
+    "train": {
+        0: {1: 1, 2: 2, 3: 2},
+        1: {1: 0, 2: 3, 3: 2},
+        2: {1: 0, 2: 3, 3: 2},
+        3: {1: 0, 2: 3, 3: 2},
+    },
+    "validation": {
+        4: {1: 1, 2: 1, 3: 1},
+        5: {1: 1, 2: 1, 3: 1},
+    },
+    "test": {
+        6: {1: 1, 2: 1, 3: 1},
+        7: {1: 1, 2: 1, 3: 1},
+    },
 }
 
 TEMPLATES = {
@@ -64,8 +80,16 @@ def input_group_id(family, inputs):
     return sha(b"XYNOOS-TASK-INPUT-GROUP-V1\0" + family.encode("ascii") + b"\0" + group)
 
 
-def assign_split(family, inputs):
-    group_id = input_group_id(family, inputs)
+def candidate_rank(group_id):
+    return hashlib.sha256(
+        b"XYNOOS-TASK-STRATIFIED-SELECT-V1\0"
+        + SEED.encode("ascii")
+        + b"\0"
+        + bytes.fromhex(group_id)
+    ).digest()
+
+
+def candidate_split(group_id):
     digest = hashlib.sha256(f"1\0{SEED}\0{group_id}".encode("ascii")).digest()
     prefix = int.from_bytes(digest[:8], "big")
     if prefix * 100 < 80 * 2**64:
@@ -93,76 +117,73 @@ def render_candidate(family, inputs, template_index, tag):
 def select_examples():
     selected = []
     for family in FAMILIES:
-        candidates = []
+        strata = {}
         for inputs in candidate_inputs(family):
-            split = assign_split(family, inputs)
             group_id = input_group_id(family, inputs)
-            candidates.append((group_id, split, inputs, group_id))
-        candidates.sort()
+            _, target = render_candidate(family, inputs, 0, "")
+            digit_length = len(str(inputs["integer"]))
+            split = candidate_split(group_id)
+            strata.setdefault((digit_length, target, split), []).append(
+                (candidate_rank(group_id), group_id, inputs)
+            )
+
+        rows_by_template = {
+            (split, template_index): {"even": [], "odd": []}
+            for split in SPLITS
+            for template_index in TEMPLATE_SPLITS[split]
+        }
+        for digit_length in (1, 2, 3):
+            for target in ("even", "odd"):
+                for split in SPLITS:
+                    ranked = sorted(strata.get((digit_length, target, split), []))
+                    cursor = 0
+                    for template_index in TEMPLATE_SPLITS[split]:
+                        quota = TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
+                        chosen = ranked[cursor : cursor + quota]
+                        if len(chosen) != quota:
+                            raise ValueError(
+                                f"insufficient {family}/{target}/{digit_length}-digit inputs"
+                            )
+                        for _, group_id, inputs in chosen:
+                            rows_by_template[(split, template_index)][target].append(
+                                {
+                                    "split": split,
+                                    "family": family,
+                                    "inputs": inputs,
+                                    "target": target,
+                                    "template_index": template_index,
+                                    "integer_decimal_digits": digit_length,
+                                    "duplicate_group_id": group_id,
+                                }
+                            )
+                        cursor += quota
 
         for split in SPLITS:
-            required = COUNTS[split]
-            template_ids = TEMPLATE_SPLITS[split]
-            eligible = []
-            for _, candidate_split, inputs, _ in candidates:
-                if candidate_split != split:
-                    continue
-                _, target = render_candidate(family, inputs, template_ids[0], "")
-                eligible.append((inputs, target))
-            minimum_labels = 2
-            target_order = sorted({target for _, target in eligible})
-            if len(target_order) < minimum_labels:
-                raise ValueError(f"insufficient {family} labels in {split}")
-            template_counts = [required // len(template_ids)] * len(template_ids)
-            for index in range(required % len(template_ids)):
-                template_counts[index] += 1
-            selected_inputs = set()
-            rows_by_template = []
-            for template_index, slots in zip(template_ids, template_counts):
-                if slots % len(target_order):
-                    raise ValueError(f"template slots cannot balance every {family} label in {split}")
-                per_target = slots // len(target_order)
-                candidates_by_target = {}
-                for target in target_order:
-                    selected_for_target = [
-                        (inputs, candidate_target)
-                        for inputs, candidate_target in eligible
-                        if candidate_target == target and repr(inputs) not in selected_inputs
-                    ][:per_target]
-                    if len(selected_for_target) != per_target:
-                        raise ValueError(f"insufficient unique {family}/{target} inputs in {split}")
-                    candidates_by_target[target] = selected_for_target
-                    selected_inputs.update(repr(inputs) for inputs, _ in selected_for_target)
-                chosen = [
-                    candidates_by_target[target][offset]
-                    for offset in range(per_target)
-                    for target in target_order
-                ]
-                if len(chosen) != slots:
-                    raise ValueError(f"insufficient unique inputs for {family}/{split}/{template_index}")
-                template_rows = []
-                for inputs, target in chosen:
-                    template_rows.append(
-                        {
-                            "split": split,
-                            "family": family,
-                            "inputs": inputs,
-                            "target": target,
-                            "template_index": template_index,
-                            "duplicate_group_id": input_group_id(family, inputs),
-                        }
+            template_rows = []
+            for template_index in TEMPLATE_SPLITS[split]:
+                by_target = rows_by_template[(split, template_index)]
+                if len(by_target["even"]) != len(by_target["odd"]):
+                    raise ValueError(f"unbalanced answer classes in {split}/{template_index}")
+                local_rows = []
+                for offset in range(len(by_target["even"])):
+                    target_order = (
+                        ("odd", "even")
+                        if split == "train" and template_index == 3
+                        else ("even", "odd")
                     )
-                rows_by_template.append(template_rows)
+                    for target in target_order:
+                        local_rows.append(by_target[target][offset])
+                template_rows.append(local_rows)
             rows = [
-                template_rows[offset]
-                for offset in range(max(map(len, rows_by_template)))
-                for template_rows in rows_by_template
-                if offset < len(template_rows)
+                rows_for_template[offset]
+                for offset in range(max(map(len, template_rows)))
+                for rows_for_template in template_rows
+                if offset < len(rows_for_template)
             ]
             for selection_order, row in enumerate(rows):
                 row["selection_order"] = selection_order
-            if len(rows) != required or len({row["target"] for row in rows}) != 2:
-                raise ValueError(f"insufficient target/split diversity in {split}/{family}")
+            if len(rows) != COUNTS[split] or {row["target"] for row in rows} != {"even", "odd"}:
+                raise ValueError(f"unexpected row or class count in {split}/{family}")
             selected.extend(rows)
 
     category_assignments = {}
@@ -182,6 +203,15 @@ def select_examples():
             if (row["split"], row["template_index"], row["target"])
             == (split, template_index, target)
         ]
+        if split == "train":
+            prefix_categories = ["letter", "punctuation"] if template_index == 3 else ["letter", "digit"]
+            fixed_prefix = sorted(group_rows, key=lambda row: row["selection_order"])[:2]
+            if len(fixed_prefix) != len(prefix_categories):
+                raise ValueError("training tag prefix does not cover two examples")
+            for row, category in zip(fixed_prefix, prefix_categories):
+                category_assignments[row["duplicate_group_id"]] = category
+                quotas[category] -= 1
+            group_rows = [row for row in group_rows if row not in fixed_prefix]
         ranked = sorted(
             group_rows,
             key=lambda row: (
@@ -264,7 +294,7 @@ def build():
                 "schema_version": 1,
                 "document_id": document_id,
                 "source_id": source_id,
-                "source_revision": "1",
+                "source_revision": "2",
                 "payload_path": payload_path,
                 "content_sha256": sha(payload),
                 "byte_length": len(payload),
@@ -288,6 +318,7 @@ def build():
                 "target": row["target"],
                 "tag": row["tag"],
                 "template_index": row["template_index"],
+                "operand_decimal_digits": row["integer_decimal_digits"],
                 "prompt_completion_start_byte_offset": tag_start + len(row["tag"]),
                 "answer_start_byte_offset": answer_start,
                 "target_end_byte_offset": answer_start + len(row["target"]),
@@ -299,7 +330,7 @@ def build():
             "schema_version": 1,
             "source_id": source_id,
             "source_reference": "project-authored-objective-a-v4",
-            "source_revision": "1",
+            "source_revision": "2",
             "acquired_utc_date": "2026-11-30",
             "source_sha256": sha(b"".join(payloads[path] for path in sorted(payloads))),
             "license_id": "Apache-2.0",
@@ -327,7 +358,7 @@ def build():
     manifest = {
         "schema_version": 1,
         "dataset_id": identity,
-        "dataset_version": "1",
+        "dataset_version": "2",
         "tokenizer_id": "unassigned",
         "split_algorithm": "sha256-group",
         "split_version": 1,

@@ -17,6 +17,7 @@ const MAX_INFERENCE_RUNTIME: Duration = Duration::from_secs(120);
 // admits inputs through 47 tokens. A 48-token input exceeds the measured
 // forward-work ceiling, so the total sequence limit is 48 including output.
 const MAX_INFERENCE_CONTEXT: usize = 48;
+const MAX_SCORING_EXAMPLES: usize = 256;
 const CHECKPOINT_STAGE_BOUND: usize = 17 * 1024 * 1024;
 const MODEL_STAGE_BOUND_PER_PARAMETER: usize = 8;
 const INFERENCE_TEMPORARY_MEMORY_BOUND: usize = TokenizerLimits::MAX.buffer_bytes;
@@ -192,6 +193,27 @@ pub struct GenerationResult {
     pub process_vm_hwm_bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoredNextToken {
+    pub expected_token_id: u32,
+    pub predicted_token_id: u32,
+    pub negative_log_likelihood: f64,
+    pub context_tokens: usize,
+    pub forward_work_units: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenScoringResult {
+    pub examples: Vec<ScoredNextToken>,
+    pub load_work_units: u64,
+    pub tokenizer_work_limit_units: u64,
+    pub forward_work_units: u64,
+    pub inference_work_bound_units: u64,
+    pub owned_memory_peak_bytes: usize,
+    pub process_vm_hwm_bytes: Option<u64>,
+    pub elapsed: Duration,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum InferenceError {
     InvalidLimits,
@@ -249,6 +271,7 @@ pub struct NativeInferenceModel {
     initialization_seed: u64,
     load_work_units: u64,
     loading_memory_bound_bytes: usize,
+    tokenizer_retained_bytes: usize,
     limits: InferenceLimits,
     load_elapsed: Duration,
 }
@@ -323,6 +346,7 @@ impl NativeInferenceModel {
             initialization_seed: checkpoint.config.seed(),
             load_work_units,
             loading_memory_bound_bytes: loading_peak,
+            tokenizer_retained_bytes: tokenizer_bytes,
             limits,
             load_elapsed: started.elapsed(),
         };
@@ -582,6 +606,195 @@ impl NativeInferenceModel {
             tokens_per_second,
             owned_memory_peak_bytes,
             process_vm_hwm_bytes: process_vm_hwm_bytes(),
+        })
+    }
+
+    /// Score one expected next token for each bounded context using the loaded
+    /// checkpoint's native forward path and the same greedy policy as decode.
+    /// The admission check reserves the maximum per-pass work before scoring.
+    pub fn score_next_tokens(
+        &self,
+        contexts: &[Vec<u32>],
+        expected_token_ids: &[u32],
+    ) -> Result<TokenScoringResult, InferenceError> {
+        let started = Instant::now();
+        if contexts.is_empty()
+            || contexts.len() != expected_token_ids.len()
+            || contexts.len() > MAX_SCORING_EXAMPLES
+        {
+            return Err(InferenceError::InvalidRequest("scoring_example_count"));
+        }
+        let vocabulary = self.model.config().vocabulary;
+        let mut context_bytes = 0usize;
+        for (example_index, (context, &expected)) in
+            contexts.iter().zip(expected_token_ids).enumerate()
+        {
+            if context.is_empty() {
+                return Err(InferenceError::InvalidRequest("empty_scoring_context"));
+            }
+            if context.len() > self.limits.context_tokens {
+                return Err(InferenceError::ContextLimit {
+                    limit: self.limits.context_tokens,
+                    actual: context.len(),
+                });
+            }
+            if let Some((position, &token)) = context
+                .iter()
+                .enumerate()
+                .find(|(_, token)| **token as usize >= vocabulary)
+            {
+                return Err(InferenceError::InvalidToken { position, token });
+            }
+            if expected as usize >= vocabulary {
+                return Err(InferenceError::InvalidToken {
+                    position: example_index,
+                    token: expected,
+                });
+            }
+            self.model.preflight_forward_tokens(context.len())?;
+            context_bytes = context_bytes
+                .checked_add(
+                    context
+                        .len()
+                        .checked_mul(std::mem::size_of::<u32>())
+                        .ok_or(InferenceError::ArithmeticOverflow)?,
+                )
+                .ok_or(InferenceError::ArithmeticOverflow)?;
+        }
+
+        let tokenizer_work_limit_units = u64::try_from(
+            TokenizerLimits::MAX
+                .encoding_work
+                .checked_add(TokenizerLimits::MAX.artifact_bytes)
+                .ok_or(InferenceError::ArithmeticOverflow)?,
+        )
+        .map_err(|_| InferenceError::ArithmeticOverflow)?;
+        let max_pass_work = u64::try_from(self.model.parameters().limits().max_work())
+            .map_err(|_| InferenceError::ArithmeticOverflow)?;
+        let reserved_forward_work = max_pass_work;
+        let reserved_total_work = self
+            .load_work_units
+            .checked_add(tokenizer_work_limit_units)
+            .and_then(|work| work.checked_add(reserved_forward_work))
+            .ok_or(InferenceError::ArithmeticOverflow)?;
+        if reserved_total_work > self.limits.total_work_units {
+            return Err(InferenceError::WorkLimit {
+                requested: reserved_total_work,
+                limit: self.limits.total_work_units,
+            });
+        }
+
+        let mut examples = Vec::new();
+        examples
+            .try_reserve_exact(contexts.len())
+            .map_err(|_| InferenceError::InvalidRequest("scoring_allocation"))?;
+        let mut forward_work_units = 0u64;
+        let mut owned_memory_peak_bytes = 0usize;
+        for (context, &expected) in contexts.iter().zip(expected_token_ids) {
+            if self.load_elapsed + started.elapsed() >= self.limits.runtime {
+                return Err(InferenceError::RuntimeLimit {
+                    limit: self.limits.runtime,
+                });
+            }
+            let next_pass_admission = self
+                .load_work_units
+                .checked_add(tokenizer_work_limit_units)
+                .and_then(|work| work.checked_add(forward_work_units))
+                .and_then(|work| work.checked_add(max_pass_work))
+                .ok_or(InferenceError::ArithmeticOverflow)?;
+            if next_pass_admission > self.limits.total_work_units {
+                return Err(InferenceError::WorkLimit {
+                    requested: next_pass_admission,
+                    limit: self.limits.total_work_units,
+                });
+            }
+            let output = self.model.forward_tokens(context)?;
+            let pass_work = u64::try_from(output.metrics()?.forward_work)
+                .map_err(|_| InferenceError::ArithmeticOverflow)?;
+            forward_work_units = forward_work_units
+                .checked_add(pass_work)
+                .ok_or(InferenceError::ArithmeticOverflow)?;
+            let inference_work_bound_units = self
+                .load_work_units
+                .checked_add(tokenizer_work_limit_units)
+                .and_then(|work| work.checked_add(forward_work_units))
+                .ok_or(InferenceError::ArithmeticOverflow)?;
+            if inference_work_bound_units > self.limits.total_work_units {
+                return Err(InferenceError::WorkLimit {
+                    requested: inference_work_bound_units,
+                    limit: self.limits.total_work_units,
+                });
+            }
+            let logits = output.logits();
+            let start = logits
+                .numel()
+                .checked_sub(vocabulary)
+                .ok_or(InferenceError::InvalidRequest("empty_scoring_logits"))?;
+            let values = &logits.data()[start..];
+            let mut rng = SplitMix64::new(0);
+            let predicted = choose_token(values, DecodingStrategy::Greedy, &mut rng)?;
+            let maximum = values
+                .iter()
+                .copied()
+                .map(f64::from)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let partition = values
+                .iter()
+                .map(|value| (f64::from(*value) - maximum).exp())
+                .sum::<f64>();
+            let nll = maximum + partition.ln() - f64::from(values[expected as usize]);
+            if !nll.is_finite() || nll < 0.0 {
+                return Err(InferenceError::InvalidProbabilityMass);
+            }
+            examples.push(ScoredNextToken {
+                expected_token_id: expected,
+                predicted_token_id: predicted,
+                negative_log_likelihood: nll,
+                context_tokens: context.len(),
+                forward_work_units: pass_work,
+            });
+            drop(output);
+            let pass_memory = self
+                .model
+                .parameters()
+                .peak_accounted_bytes()
+                .checked_add(INFERENCE_TEMPORARY_MEMORY_BOUND)
+                .and_then(|bytes| bytes.checked_add(self.tokenizer_retained_bytes))
+                .and_then(|bytes| bytes.checked_add(context_bytes))
+                .and_then(|bytes| {
+                    examples
+                        .capacity()
+                        .checked_mul(std::mem::size_of::<ScoredNextToken>())
+                        .and_then(|result_bytes| bytes.checked_add(result_bytes))
+                })
+                .ok_or(InferenceError::ArithmeticOverflow)?;
+            owned_memory_peak_bytes = owned_memory_peak_bytes.max(pass_memory);
+            if owned_memory_peak_bytes > self.limits.owned_memory_bytes {
+                return Err(InferenceError::MemoryLimit {
+                    requested: owned_memory_peak_bytes,
+                    limit: self.limits.owned_memory_bytes,
+                });
+            }
+        }
+        let elapsed = started.elapsed();
+        if self.load_elapsed + elapsed > self.limits.runtime {
+            return Err(InferenceError::RuntimeLimit {
+                limit: self.limits.runtime,
+            });
+        }
+        Ok(TokenScoringResult {
+            examples,
+            load_work_units: self.load_work_units,
+            tokenizer_work_limit_units,
+            forward_work_units,
+            inference_work_bound_units: self
+                .load_work_units
+                .checked_add(tokenizer_work_limit_units)
+                .and_then(|work| work.checked_add(forward_work_units))
+                .ok_or(InferenceError::ArithmeticOverflow)?,
+            owned_memory_peak_bytes,
+            process_vm_hwm_bytes: process_vm_hwm_bytes(),
+            elapsed,
         })
     }
 
@@ -927,6 +1140,51 @@ mod tests {
         assert_eq!(first.finish_reason, FinishReason::MaxTokens);
         assert_eq!(first.forward_passes, 3);
         assert_eq!(first.forward_work_units, second.forward_work_units);
+        let scoring_context = loaded.tokenize_prompt(&tokenizer, "small control").unwrap();
+        let reference_forward = loaded.model.forward_tokens(&scoring_context).unwrap();
+        let reference_logits = reference_forward.logits();
+        let start = reference_logits.numel() - Config::RESEARCH_CANDIDATE.vocabulary;
+        let mut rng = SplitMix64::new(0);
+        let reference_prediction = choose_token(
+            &reference_logits.data()[start..],
+            DecodingStrategy::Greedy,
+            &mut rng,
+        )
+        .unwrap();
+        let expected_token_id = b'a' as u32;
+        let values = &reference_logits.data()[start..];
+        let maximum = values
+            .iter()
+            .copied()
+            .map(f64::from)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let reference_nll = maximum
+            + values
+                .iter()
+                .map(|value| (f64::from(*value) - maximum).exp())
+                .sum::<f64>()
+                .ln()
+            - f64::from(values[expected_token_id as usize]);
+        drop(reference_forward);
+        let scoring = loaded
+            .score_next_tokens(std::slice::from_ref(&scoring_context), &[expected_token_id])
+            .unwrap();
+        assert_eq!(scoring.examples.len(), 1);
+        assert_eq!(scoring.examples[0].expected_token_id, expected_token_id);
+        assert_eq!(scoring.examples[0].predicted_token_id, reference_prediction);
+        assert!((scoring.examples[0].negative_log_likelihood - reference_nll).abs() < 1e-12);
+        assert_eq!(
+            scoring.forward_work_units,
+            scoring.examples[0].forward_work_units
+        );
+        assert_eq!(
+            scoring.inference_work_bound_units,
+            scoring.load_work_units
+                + scoring.tokenizer_work_limit_units
+                + scoring.forward_work_units
+        );
+        assert!(scoring.owned_memory_peak_bytes <= loaded.limits().owned_memory_bytes());
+        assert!(scoring.process_vm_hwm_bytes.is_some());
         assert_eq!(
             first.inference_work_bound_units,
             first.load_work_units + first.tokenizer_work_limit_units + first.forward_work_units
@@ -955,6 +1213,13 @@ mod tests {
                 "small control",
                 GenerationRequest::new(1, 17, DecodingStrategy::Greedy).unwrap(),
             ),
+            Err(InferenceError::WorkLimit {
+                limit: 100_000_000,
+                ..
+            })
+        ));
+        assert!(matches!(
+            low_work_model.score_next_tokens(&[scoring_context], &[expected_token_id]),
             Err(InferenceError::WorkLimit {
                 limit: 100_000_000,
                 ..

@@ -1,1 +1,1 @@
-P=parity2(64) case 3=even
+P=parity2(216) case 4=even

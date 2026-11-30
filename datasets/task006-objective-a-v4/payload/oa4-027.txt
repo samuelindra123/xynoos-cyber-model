@@ -1,1 +1,1 @@
-parity2 178 case m=even
+parity2 196 case <=even

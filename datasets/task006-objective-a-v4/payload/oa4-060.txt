@@ -1,1 +1,1 @@
-parity2 n=135 case w=odd
+parity2 n=51 case f=odd

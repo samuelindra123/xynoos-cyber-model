@@ -1,1 +1,1 @@
-parity2:133 case 0=odd
+parity2:33 case "=odd

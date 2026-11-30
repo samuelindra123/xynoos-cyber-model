@@ -1,1 +1,1 @@
-parity(161) id 1=odd
+parity(59) id 2=odd

@@ -1,1 +1,1 @@
-parity-case[225] id /=odd
+parity-case[1] id p=odd

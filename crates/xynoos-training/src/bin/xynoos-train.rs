@@ -44,6 +44,7 @@ enum CommandKind {
     Stop,
     InspectCheckpoint,
     Generate,
+    ScoreValidation,
 }
 
 struct GenerateArgs {
@@ -60,12 +61,23 @@ struct GenerateArgs {
     context_limit: Option<usize>,
 }
 
+struct ScoreValidationArgs {
+    checkpoint_sha256: String,
+    tokenizer_sha256: String,
+    task_index_sha256: String,
+    work_limit: Option<u64>,
+    memory_limit_bytes: Option<usize>,
+    runtime_limit_seconds: Option<u64>,
+    context_limit: Option<usize>,
+}
+
 struct Args {
     command: CommandKind,
     config: Option<PathBuf>,
     root: PathBuf,
     detached: bool,
     generate: Option<GenerateArgs>,
+    score_validation: Option<ScoreValidationArgs>,
 }
 
 struct Prepared {
@@ -238,13 +250,17 @@ fn dispatch(args: Args) -> Result<(), i32> {
     let detached_child = env::var_os("XYNOOS_TRAIN_DETACHED_CHILD").is_some();
     if matches!(
         args.command,
-        CommandKind::Run | CommandKind::Resume | CommandKind::Generate
+        CommandKind::Run
+            | CommandKind::Resume
+            | CommandKind::Generate
+            | CommandKind::ScoreValidation
     ) {
         ensure_artifact_root_outside_checkout(&args.root).map_err(report)?;
     }
     let _launch_lock = if (matches!(args.command, CommandKind::Run | CommandKind::Resume)
         && !detached_child)
         || args.command == CommandKind::Generate
+        || args.command == CommandKind::ScoreValidation
     {
         Some(acquire_launch_lock(&args.root).map_err(report)?)
     } else {
@@ -274,7 +290,10 @@ fn dispatch(args: Args) -> Result<(), i32> {
             {
                 return Err(report("another process owns this experiment lineage"));
             }
-            let _generation_lineage_lock = if args.command == CommandKind::Generate {
+            let _generation_lineage_lock = if matches!(
+                args.command,
+                CommandKind::Generate | CommandKind::ScoreValidation
+            ) {
                 Some(acquire_generation_lineage_lock(&args.root).map_err(report)?)
             } else {
                 None
@@ -605,6 +624,15 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     }
                     Ok(())
                 }
+                CommandKind::ScoreValidation => {
+                    let score = args.score_validation.as_ref().ok_or_else(|| {
+                        report("validation scoring arguments are required".to_owned())
+                    })?;
+                    let output = score_validation(&prepared, &args.root, score, command_started)
+                        .map_err(report)?;
+                    println!("{output}");
+                    Ok(())
+                }
                 CommandKind::Stop => unreachable!(),
             }
         }
@@ -624,6 +652,7 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         "stop" => CommandKind::Stop,
         "inspect-checkpoint" => CommandKind::InspectCheckpoint,
         "generate" => CommandKind::Generate,
+        "score-validation" => CommandKind::ScoreValidation,
         _ => return Err("unknown command".into()),
     };
     let mut config = None;
@@ -636,6 +665,7 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
     let mut top_k = None;
     let mut checkpoint_sha256 = None;
     let mut tokenizer_sha256 = None;
+    let mut task_index_sha256 = None;
     let mut work_limit = None;
     let mut memory_limit_bytes = None;
     let mut runtime_limit_seconds = None;
@@ -693,7 +723,10 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                 )?);
             }
             "--checkpoint-sha256"
-                if command == CommandKind::Generate && checkpoint_sha256.is_none() =>
+                if matches!(
+                    command,
+                    CommandKind::Generate | CommandKind::ScoreValidation
+                ) && checkpoint_sha256.is_none() =>
             {
                 index += 1;
                 checkpoint_sha256 = Some(
@@ -703,7 +736,10 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                 );
             }
             "--tokenizer-sha256"
-                if command == CommandKind::Generate && tokenizer_sha256.is_none() =>
+                if matches!(
+                    command,
+                    CommandKind::Generate | CommandKind::ScoreValidation
+                ) && tokenizer_sha256.is_none() =>
             {
                 index += 1;
                 tokenizer_sha256 = Some(
@@ -712,7 +748,22 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                         .clone(),
                 );
             }
-            "--work-limit" if command == CommandKind::Generate && work_limit.is_none() => {
+            "--task-index-sha256"
+                if command == CommandKind::ScoreValidation && task_index_sha256.is_none() =>
+            {
+                index += 1;
+                task_index_sha256 = Some(
+                    args.get(index)
+                        .ok_or("missing --task-index-sha256 value")?
+                        .clone(),
+                );
+            }
+            "--work-limit"
+                if matches!(
+                    command,
+                    CommandKind::Generate | CommandKind::ScoreValidation
+                ) && work_limit.is_none() =>
+            {
                 index += 1;
                 work_limit = Some(parse_cli_value(
                     args.get(index).ok_or("missing --work-limit value")?,
@@ -720,7 +771,10 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                 )?);
             }
             "--memory-limit-bytes"
-                if command == CommandKind::Generate && memory_limit_bytes.is_none() =>
+                if matches!(
+                    command,
+                    CommandKind::Generate | CommandKind::ScoreValidation
+                ) && memory_limit_bytes.is_none() =>
             {
                 index += 1;
                 memory_limit_bytes = Some(parse_cli_value(
@@ -730,7 +784,10 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                 )?);
             }
             "--runtime-limit-seconds"
-                if command == CommandKind::Generate && runtime_limit_seconds.is_none() =>
+                if matches!(
+                    command,
+                    CommandKind::Generate | CommandKind::ScoreValidation
+                ) && runtime_limit_seconds.is_none() =>
             {
                 index += 1;
                 runtime_limit_seconds = Some(parse_cli_value(
@@ -739,7 +796,12 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                     "runtime limit",
                 )?);
             }
-            "--context-limit" if command == CommandKind::Generate && context_limit.is_none() => {
+            "--context-limit"
+                if matches!(
+                    command,
+                    CommandKind::Generate | CommandKind::ScoreValidation
+                ) && context_limit.is_none() =>
+            {
                 index += 1;
                 context_limit = Some(parse_cli_value(
                     args.get(index).ok_or("missing --context-limit value")?,
@@ -765,15 +827,19 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         return Err("stop accepts only --artifact-root".into());
     }
     let generate = if command == CommandKind::Generate {
-        let checkpoint_sha256 = checkpoint_sha256.ok_or("--checkpoint-sha256 is required")?;
-        let tokenizer_sha256 = tokenizer_sha256.ok_or("--tokenizer-sha256 is required")?;
+        let checkpoint_sha256 = checkpoint_sha256
+            .clone()
+            .ok_or("--checkpoint-sha256 is required")?;
+        let tokenizer_sha256 = tokenizer_sha256
+            .clone()
+            .ok_or("--tokenizer-sha256 is required")?;
         if !is_sha256_hex(&checkpoint_sha256) || !is_sha256_hex(&tokenizer_sha256) {
             return Err(
                 "checkpoint and tokenizer identities must be lowercase SHA-256 values".into(),
             );
         }
         Some(GenerateArgs {
-            prompt: prompt.ok_or("--prompt is required")?,
+            prompt: prompt.clone().ok_or("--prompt is required")?,
             max_tokens: max_tokens.ok_or("--max-tokens is required")?,
             seed: seed.ok_or("--seed is required")?,
             temperature: temperature.unwrap_or(0.0),
@@ -786,28 +852,74 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
             context_limit,
         })
     } else {
+        None
+    };
+    let score_validation = if command == CommandKind::ScoreValidation {
         if prompt.is_some()
             || max_tokens.is_some()
             || seed.is_some()
-            || checkpoint_sha256.is_some()
-            || tokenizer_sha256.is_some()
-            || work_limit.is_some()
-            || memory_limit_bytes.is_some()
-            || runtime_limit_seconds.is_some()
-            || context_limit.is_some()
             || temperature.is_some()
             || top_k.is_some()
         {
-            return Err("generation arguments require the generate command".into());
+            return Err(
+                "prompt and decoding arguments are not accepted by score-validation".into(),
+            );
         }
+        let checkpoint_sha256 = checkpoint_sha256
+            .clone()
+            .ok_or("--checkpoint-sha256 is required")?;
+        let tokenizer_sha256 = tokenizer_sha256
+            .clone()
+            .ok_or("--tokenizer-sha256 is required")?;
+        let task_index_sha256 = task_index_sha256
+            .clone()
+            .ok_or("--task-index-sha256 is required")?;
+        if !is_sha256_hex(&checkpoint_sha256)
+            || !is_sha256_hex(&tokenizer_sha256)
+            || !is_sha256_hex(&task_index_sha256)
+        {
+            return Err(
+                "checkpoint, tokenizer, and task-index identities must be lowercase SHA-256 values"
+                    .into(),
+            );
+        }
+        Some(ScoreValidationArgs {
+            checkpoint_sha256,
+            tokenizer_sha256,
+            task_index_sha256,
+            work_limit,
+            memory_limit_bytes,
+            runtime_limit_seconds,
+            context_limit,
+        })
+    } else {
         None
     };
+    if !matches!(
+        command,
+        CommandKind::Generate | CommandKind::ScoreValidation
+    ) && (prompt.is_some()
+        || max_tokens.is_some()
+        || seed.is_some()
+        || checkpoint_sha256.is_some()
+        || tokenizer_sha256.is_some()
+        || task_index_sha256.is_some()
+        || work_limit.is_some()
+        || memory_limit_bytes.is_some()
+        || runtime_limit_seconds.is_some()
+        || context_limit.is_some()
+        || temperature.is_some()
+        || top_k.is_some())
+    {
+        return Err("inference arguments require generate or score-validation".into());
+    }
     Ok(Args {
         command,
         config,
         root,
         detached,
         generate,
+        score_validation,
     })
 }
 
@@ -826,6 +938,7 @@ fn is_help_request(args: &[String]) -> bool {
                         | "stop"
                         | "inspect-checkpoint"
                         | "generate"
+                        | "score-validation"
                 ) =>
         {
             true
@@ -1535,6 +1648,396 @@ fn reject_training_during_inference(root: &Path) -> CliResult<()> {
     }
 }
 
+fn score_validation(
+    prepared: &Prepared,
+    root: &Path,
+    args: &ScoreValidationArgs,
+    command_started: std::time::Instant,
+) -> CliResult<Value> {
+    if args.tokenizer_sha256 != hex(&prepared.identity.tokenizer_sha256()) {
+        return Err("tokenizer identity does not match --tokenizer-sha256".into());
+    }
+    let index_path = prepared.dataset_root.join("task-index.json");
+    let index_metadata = fs::symlink_metadata(&index_path)
+        .map_err(|error| format!("task-index metadata: {error}"))?;
+    if !index_metadata.is_file()
+        || index_metadata.file_type().is_symlink()
+        || index_metadata.len() > INFERENCE_CLI_METADATA_BOUND as u64
+    {
+        return Err("task-index must be a regular file no larger than 64 KiB".into());
+    }
+    let index_bytes = read_bounded(&index_path, INFERENCE_CLI_METADATA_BOUND)?;
+    let index_sha256 = hex(&Sha256::digest(&index_bytes));
+    if args.task_index_sha256 != index_sha256 {
+        return Err("task-index identity does not match --task-index-sha256".into());
+    }
+    let index: Value =
+        serde_json::from_slice(&index_bytes).map_err(|_| "task-index is not valid bounded JSON")?;
+    if index.get("dataset_id").and_then(Value::as_str)
+        != Some(prepared.dataset.manifest().dataset_id.as_str())
+        || index.get("dataset_manifest_sha256").and_then(Value::as_str)
+            != Some(hex(&prepared.dataset.manifest_sha256()).as_str())
+        || index
+            .get("tokenizer_artifact_sha256")
+            .and_then(Value::as_str)
+            != Some(args.tokenizer_sha256.as_str())
+    {
+        return Err("task-index dataset or tokenizer binding mismatch".into());
+    }
+    let task_rows = index
+        .get("examples")
+        .and_then(Value::as_array)
+        .ok_or("task-index examples must be an array")?;
+    if task_rows.len() != prepared.dataset.records().len() || task_rows.len() > 64 {
+        return Err("task-index example count does not match the admitted dataset".into());
+    }
+
+    let templates = [
+        "parity2({n}) case {tag}={label}",
+        "parity2:{n} case {tag}={label}",
+        "parity2 {n} case {tag}={label}",
+        "parity2[{n}] case {tag}={label}",
+        "parity({n}) id {tag}={label}",
+        "parity-case[{n}] id {tag}={label}",
+        "P=parity2({n}) case {tag}={label}",
+        "parity2 n={n} case {tag}={label}",
+    ];
+    let mut seen_ids = std::collections::BTreeSet::new();
+    let mut contexts = Vec::new();
+    let mut expected_tokens = Vec::new();
+    let mut validation_examples = Vec::new();
+    let mut validation_strata = std::collections::BTreeMap::new();
+    let mut validation_metadata_bytes = 0usize;
+    let source_byte_limit = prepared
+        .config
+        .validation_limits()
+        .max_source_bytes()
+        .min(DatasetLimits::MAX.document_bytes);
+    for task in task_rows {
+        if task.get("split").and_then(Value::as_str) != Some("validation") {
+            continue;
+        }
+        let document_id = task
+            .get("document_id")
+            .and_then(Value::as_str)
+            .ok_or("validation task has no document identity")?;
+        if !seen_ids.insert(document_id.to_owned()) {
+            return Err("task-index contains a duplicate validation document identity".into());
+        }
+        let record = prepared
+            .dataset
+            .records()
+            .iter()
+            .find(|record| record.document_id == document_id)
+            .ok_or("validation task does not map to an admitted document")?;
+        if record.split != Split::Validation || record.byte_length > source_byte_limit {
+            return Err("validation document exceeds its admitted source bounds".into());
+        }
+        let task_inputs = task
+            .get("inputs")
+            .and_then(Value::as_object)
+            .ok_or("validation task inputs are malformed")?;
+        let integer = task_inputs
+            .get("integer")
+            .and_then(Value::as_u64)
+            .filter(|value| *value <= 255)
+            .ok_or("validation task integer is outside the Objective A v4 domain")?;
+        let decimal_digits = integer.to_string().len();
+        if task
+            .get("operand_decimal_digits")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            != Some(decimal_digits)
+        {
+            return Err("validation operand-length metadata does not match its integer".into());
+        }
+        let label = if integer % 2 == 0 { "even" } else { "odd" };
+        if task.get("family").and_then(Value::as_str) != Some("parity")
+            || task.get("target").and_then(Value::as_str) != Some(label)
+        {
+            return Err("validation task target disagrees with the controlled parity rule".into());
+        }
+        let template_index = task
+            .get("template_index")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|&value| value < templates.len())
+            .ok_or("validation task prompt template is invalid")?;
+        let tag = task
+            .get("tag")
+            .and_then(Value::as_str)
+            .filter(|value| value.len() == 1)
+            .ok_or("validation task tag is invalid")?;
+        let expected_text = templates[template_index]
+            .replace("{n}", &integer.to_string())
+            .replace("{tag}", tag)
+            .replace("{label}", label);
+        let payload_path = prepared.dataset_root.join(&record.payload_path);
+        let payload_metadata = fs::symlink_metadata(&payload_path)
+            .map_err(|error| format!("validation payload metadata: {error}"))?;
+        if !payload_metadata.is_file()
+            || payload_metadata.file_type().is_symlink()
+            || payload_metadata.len() != record.byte_length as u64
+        {
+            return Err("validation payload metadata does not match its admitted record".into());
+        }
+        validation_metadata_bytes = validation_metadata_bytes
+            .checked_add(record.byte_length)
+            .ok_or("validation payload byte count overflow")?;
+        let payload = read_bounded(&payload_path, source_byte_limit)?;
+        if payload.len() != record.byte_length
+            || hex(&Sha256::digest(&payload)) != record.content_sha256
+            || payload != expected_text.as_bytes()
+        {
+            return Err("validation payload integrity or task-template verification failed".into());
+        }
+        let prompt_end = task
+            .get("prompt_completion_start_byte_offset")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or("validation prompt boundary is invalid")?;
+        let answer_start = task
+            .get("answer_start_byte_offset")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or("validation answer boundary is invalid")?;
+        let target_end = task
+            .get("target_end_byte_offset")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or("validation target boundary is invalid")?;
+        let expected_answer_start = expected_text
+            .find(label)
+            .ok_or("validation template has no answer label")?;
+        let expected_prompt_end = expected_text[..expected_answer_start]
+            .rfind(tag)
+            .ok_or("validation template has no task tag")?
+            + tag.len();
+        if answer_start != expected_answer_start
+            || target_end != answer_start + label.len()
+            || prompt_end != expected_prompt_end
+            || payload.get(prompt_end..target_end) != Some(format!("={label}").as_bytes())
+        {
+            return Err("validation task byte offsets do not match the verified template".into());
+        }
+        let tokenizer = prepared.tokenizer.model();
+        let payload_tokens = tokenizer
+            .encode_bytes(&payload, TokenizerLimits::MAX)
+            .map_err(|error| format!("validation tokenization: {error:?}"))?;
+        let prompt_tokens = tokenizer
+            .encode_bytes(&payload[..prompt_end], TokenizerLimits::MAX)
+            .map_err(|error| format!("validation prompt tokenization: {error:?}"))?;
+        if payload_tokens.get(..prompt_tokens.len()) != Some(prompt_tokens.as_slice()) {
+            return Err("validation prompt is not a complete-token prefix of its payload".into());
+        }
+        let completion = tokenizer
+            .encode_bytes(&payload[prompt_end..target_end], TokenizerLimits::MAX)
+            .map_err(|error| format!("validation completion tokenization: {error:?}"))?;
+        if completion.len() != 1 {
+            return Err("validation class completion is not a single tokenizer token".into());
+        }
+        let prompt_with_bos = tokenizer
+            .encode_with_specials(
+                &payload[..prompt_end],
+                Boundaries {
+                    bos: true,
+                    eos: false,
+                },
+                TokenizerLimits::MAX,
+            )
+            .map_err(|error| format!("validation prompt boundary tokenization: {error:?}"))?;
+        if prompt_with_bos.len() != prompt_tokens.len() + 1
+            || prompt_with_bos.get(1..) != Some(prompt_tokens.as_slice())
+        {
+            return Err("validation prompt token identity mismatch".into());
+        }
+        contexts.push(prompt_with_bos);
+        expected_tokens.push(completion[0]);
+        let stratum = (template_index, decimal_digits, integer % 2 == 0);
+        *validation_strata.entry(stratum).or_insert(0usize) += 1;
+        validation_examples.push((
+            document_id.to_owned(),
+            template_index as u64,
+            integer,
+            label.to_owned(),
+        ));
+    }
+    if contexts.len() != 12 {
+        return Err("Objective A v4 validation split must contain exactly twelve examples".into());
+    }
+    if validation_strata.len() != 12 || validation_strata.values().any(|&count| count != 1) {
+        return Err(
+            "validation split must balance digit length and class within each template".into(),
+        );
+    }
+
+    let memory_limit = args.memory_limit_bytes.unwrap_or(
+        prepared
+            .config
+            .limits()
+            .owned_memory_bytes()
+            .min(ResourceLimits::MAX_BYTES),
+    );
+    validate_inference_memory_cap(memory_limit)?;
+    let scoring_metadata_bound = index_bytes
+        .len()
+        .checked_mul(8)
+        .and_then(|bytes| bytes.checked_add(INFERENCE_CLI_METADATA_BOUND))
+        .ok_or("validation scoring metadata memory bound overflow")?;
+    let external_memory = prepared
+        .inference_external_memory_bytes
+        .checked_add(scoring_metadata_bound)
+        .ok_or("validation scoring external memory bound overflow")?;
+    let model_memory_limit = memory_limit
+        .checked_sub(external_memory)
+        .filter(|&bytes| bytes > 0)
+        .ok_or("dataset, tokenizer, and task-index state exceed the inference memory limit")?;
+    let work_limit = args.work_limit.unwrap_or(
+        prepared
+            .config
+            .limits()
+            .cumulative_work()
+            .min(InferenceLimits::MAX_WORK_UNITS),
+    );
+    let runtime_limit = args.runtime_limit_seconds.unwrap_or(
+        prepared
+            .config
+            .limits()
+            .max_attempt_runtime()
+            .as_secs()
+            .min(InferenceLimits::MAX_RUNTIME.as_secs()),
+    );
+    let runtime_duration = validate_inference_runtime_cap(
+        runtime_limit,
+        prepared.config.limits().max_attempt_runtime().as_secs(),
+    )?;
+    let remaining = remaining_runtime(command_started, runtime_duration)?;
+    let context_limit = args
+        .context_limit
+        .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
+    let limits = InferenceLimits::new(context_limit, 0, work_limit, model_memory_limit, remaining)
+        .map_err(|error| format!("inference limits: {error:?}"))?;
+    let model = NativeInferenceModel::load_checkpoint(
+        root,
+        &prepared.identity,
+        prepared.config,
+        prepared.tokenizer.model(),
+        limits,
+    )
+    .map_err(|error| format!("checkpoint load: {error:?}"))?;
+    if args.checkpoint_sha256 != hex(&model.checkpoint_sha256()) {
+        return Err("checkpoint identity does not match --checkpoint-sha256".into());
+    }
+    let result = model
+        .score_next_tokens(&contexts, &expected_tokens)
+        .map_err(|error| format!("native validation scoring: {error:?}"))?;
+    let mut per_template = std::collections::BTreeMap::new();
+    let mut total_nll = 0.0f64;
+    let mut correct = 0usize;
+    for ((_, template, _, _), scored) in validation_examples.iter().zip(&result.examples) {
+        let entry = per_template.entry(template.to_string()).or_insert_with(
+            || serde_json::json!({"examples":0,"correct":0,"completion_token_nll_sum":0.0}),
+        );
+        let example_count = entry["examples"].as_u64().unwrap_or(0) + 1;
+        let template_correct = entry["correct"].as_u64().unwrap_or(0)
+            + if scored.predicted_token_id == scored.expected_token_id {
+                1
+            } else {
+                0
+            };
+        let template_nll = entry["completion_token_nll_sum"].as_f64().unwrap_or(0.0)
+            + scored.negative_log_likelihood;
+        entry["examples"] = json!(example_count);
+        entry["correct"] = json!(template_correct);
+        entry["completion_token_nll_sum"] = json!(template_nll);
+        total_nll += scored.negative_log_likelihood;
+        correct += usize::from(scored.predicted_token_id == scored.expected_token_id);
+    }
+    for value in per_template.values_mut() {
+        let count = value["examples"].as_u64().unwrap_or(0);
+        let correct_count = value["correct"].as_u64().unwrap_or(0);
+        let nll_sum = value["completion_token_nll_sum"].as_f64().unwrap_or(0.0);
+        value["accuracy"] = json!(correct_count as f64 / count as f64);
+        value["mean_completion_token_nll"] = json!(nll_sum / count as f64);
+    }
+    let loading_memory_bound = external_memory
+        .checked_add(model.loading_memory_bound_bytes())
+        .ok_or("checkpoint loading memory bound overflow")?;
+    let scoring_memory_bound = external_memory
+        .checked_add(result.owned_memory_peak_bytes)
+        .ok_or("validation scoring memory bound overflow")?;
+    let memory_peak_bound = loading_memory_bound.max(scoring_memory_bound);
+    if memory_peak_bound > memory_limit {
+        return Err("checkpoint loading or validation scoring exceeds the CLI memory limit".into());
+    }
+    if command_started.elapsed() > runtime_duration {
+        return Err("CLI validation scoring exceeded its runtime limit".into());
+    }
+    Ok(json!({
+        "status":"scored",
+        "metric":"full-vocabulary next-token NLL and native legal-token greedy exact-class accuracy",
+        "model": {
+            "model_id": xynoos_training::MODEL_ID,
+            "source_revision": model.source_revision(),
+            "initialization_seed": model.initialization_seed(),
+            "checkpoint_optimizer_step": model.checkpoint_optimizer_step(),
+            "parameter_sha256": hex(&model.parameter_sha256()),
+            "configuration_file_sha256": hex(&prepared.config_sha256),
+            "run_configuration_sha256": hex(&prepared.config.digest(&prepared.identity)),
+        },
+        "checkpoint": {
+            "sha256": hex(&model.checkpoint_sha256()),
+            "configuration_sha256": hex(&model.configuration_sha256()),
+            "bytes": model.checkpoint_bytes(),
+        },
+        "dataset": {
+            "dataset_id": prepared.dataset.manifest().dataset_id,
+            "manifest_sha256": hex(&prepared.dataset.manifest_sha256()),
+            "task_index_sha256": index_sha256,
+            "tokenizer_sha256": args.tokenizer_sha256,
+            "validation_examples": result.examples.len(),
+            "validation_payload_bytes": validation_metadata_bytes,
+            "task_index_includes_public_test_label_metadata": true,
+            "public_test_payloads_opened": false,
+        },
+        "validation": {
+            "exact_class_token_accuracy": correct as f64 / result.examples.len() as f64,
+            "correct": correct,
+            "examples": result.examples.len(),
+            "mean_completion_token_nll": total_nll / result.examples.len() as f64,
+            "per_template": per_template,
+            "per_example": validation_examples.iter().zip(&result.examples).map(|((document_id, template, integer, label), score)| json!({
+                "document_id": document_id,
+                "template_index": template,
+                "integer": integer,
+                "expected_class": label,
+                "operand_decimal_digits": integer.to_string().len(),
+                "expected_token_id": score.expected_token_id,
+                "predicted_token_id": score.predicted_token_id,
+                "negative_log_likelihood": score.negative_log_likelihood,
+                "context_tokens": score.context_tokens,
+                "forward_work_units": score.forward_work_units,
+            })).collect::<Vec<_>>(),
+        },
+        "resources": {
+            "load_work_units": result.load_work_units,
+            "tokenizer_work_limit_units": result.tokenizer_work_limit_units,
+            "forward_work_units": result.forward_work_units,
+            "inference_work_bound_units": result.inference_work_bound_units,
+            "owned_memory_peak_bound_bytes": memory_peak_bound,
+            "process_vm_hwm_bytes": result.process_vm_hwm_bytes,
+            "model_load_ms": model.load_elapsed().as_secs_f64() * 1000.0,
+            "configuration_file_sha256": hex(&prepared.config_sha256),
+            "run_configuration_sha256": hex(&prepared.config.digest(&prepared.identity)),
+            "scoring_ms": result.elapsed.as_secs_f64() * 1000.0,
+            "cli_elapsed_ms": command_started.elapsed().as_secs_f64() * 1000.0,
+            "work_limit_units": work_limit,
+            "memory_limit_bytes": memory_limit,
+            "runtime_limit_seconds": runtime_limit,
+        }
+    }))
+}
+
 fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> CliResult<()> {
     if command == CommandKind::Validate {
         if sidecar_exists(root)? {
@@ -2191,14 +2694,17 @@ fn report(error: impl std::fmt::Display) -> i32 {
 
 fn print_help() {
     eprintln!(
-        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
+        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate|score-validation> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]\n  score-validation: --config IMMUTABLE.json --checkpoint-sha256 HEX --tokenizer-sha256 HEX --task-index-sha256 HEX [--work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xynoos_autograd::AdamW;
     use xynoos_tokenizer::SpecialToken;
+    use xynoos_training::{CheckpointCounters, CheckpointSnapshot};
+    use xynoos_transformer::{Config, Transformer};
 
     struct Scratch(PathBuf);
 
@@ -2407,14 +2913,171 @@ mod tests {
                 .as_u64()
                 .unwrap() as u32
         );
-        assert_eq!(validation_supervised_tokens, 197);
+        assert_eq!(validation_supervised_tokens, 192);
         eprintln!(
-            "TASK006_I_V4_BASELINE seed=107 validation_examples={validation_examples} completion_token_nll={:.9} greedy_exact_class_tokens={exact_class_tokens}/{validation_examples} full_sequence_token_weighted_cross_entropy={:.9} supervised_tokens={validation_supervised_tokens} forward_work={validation_forward_work} completion_token_ids==even:{};=odd:{}",
+            "TASK006_I_V4_BASELINE seed=107 validation_examples={validation_examples} completion_token_nll={:.15} greedy_exact_class_tokens={exact_class_tokens}/{validation_examples} full_sequence_token_weighted_cross_entropy={:.15} supervised_tokens={validation_supervised_tokens} forward_work={validation_forward_work} completion_token_ids==even:{};=odd:{}",
             class_token_nll / validation_examples as f64,
             full_sequence_weighted_loss / validation_supervised_tokens as f64,
             class_token_ids["even"],
             class_token_ids["odd"],
         );
+    }
+
+    #[test]
+    fn checkpoint_bound_validation_scorer_reads_only_validation_payloads() {
+        let scratch = Scratch::new("score-validation-control");
+        let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let dataset_root = repository.join("datasets/task006-objective-a-v4");
+        let manifest_bytes = fs::read(dataset_root.join("manifest.json")).unwrap();
+        let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
+        let tokenizer_bytes = fs::read(dataset_root.join("tokenizer.tsv")).unwrap();
+        let tokenizer_sha256 = hex(&Sha256::digest(&tokenizer_bytes));
+        let config_path = repository.join("target/task006-v4-score-validation-test.json");
+        let value = json!({
+            "schema_version":2,
+            "experiment_id":"task006-v4-score-software-control",
+            "repository_id":"samuelindra123/xynoos-cyber-model",
+            "source_revision":env!("XYNOOS_BUILD_SOURCE_REVISION"),
+            "source_kind":"manifest-v1-stream",
+            "dataset_root":dataset_root.display().to_string(),
+            "tokenizer_artifact":dataset_root.join("tokenizer.tsv").display().to_string(),
+            "tokenizer_fit_record":dataset_root.join("tokenizer-fit.jsonl").display().to_string(),
+            "dataset_id":manifest["dataset_id"],
+            "dataset_manifest_sha256":hex(&Sha256::digest(&manifest_bytes)),
+            "tokenizer_sha256":tokenizer_sha256,
+            "optimizer":{"beta1":0.9,"beta2":0.999,"epsilon":1e-8,"weight_decay":0.01},
+            "schedule":{"total_updates":14,"warmup_updates":0,"peak_rate":0.001,"final_rate":0.0001},
+            "limits":{
+                "microbatches_per_update":1,
+                "max_updates":15,
+                "consumed_tokens":480,
+                "supervised_tokens":480,
+                "cumulative_work":5900000000_u64,
+                "owned_memory_bytes":67108864,
+                "max_runtime_seconds":120,
+                "max_attempt_runtime_seconds":90,
+                "checkpoint_every_updates":4,
+                "validation_every_updates":14
+            },
+            "memory":{"data_allowance_bytes":4194304},
+            "autograd":{"bytes":67108864,"values":100000,"operations":100000,"work":100000000},
+            "gradient_clip":1.0,
+            "seed":107,
+            "evaluation":{
+                "max_batches":12,
+                "max_consumed_tokens":384,
+                "max_forward_work":1000000000_u64,
+                "max_source_bytes":4194304,
+                "max_batch_positions":32
+            }
+        });
+        let mut config_bytes = serde_json::to_vec_pretty(&value).unwrap();
+        config_bytes.push(b'\n');
+        fs::write(&config_path, config_bytes).unwrap();
+        let prepared = prepare(&config_path).unwrap();
+        fs::remove_file(&config_path).unwrap();
+        assert_eq!(
+            prepared.dataset_id,
+            manifest["dataset_id"].as_str().unwrap()
+        );
+        assert_eq!(prepared.tokenizer.artifact(), tokenizer_bytes);
+        assert_eq!(
+            prepared.tokenizer.record().dataset_id,
+            manifest["dataset_id"].as_str().unwrap()
+        );
+
+        let root = scratch.0.join("artifacts");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        write_sidecar(&root, &prepared).unwrap();
+        verify_sidecar(&root, &prepared).unwrap();
+        let limits = ResourceLimits::new(
+            64 * 1024 * 1024,
+            ResourceLimits::MAX_VALUES,
+            ResourceLimits::MAX_OPERATIONS,
+            ResourceLimits::MAX_WORK,
+        );
+        let model = Transformer::new(
+            Config::RESEARCH_CANDIDATE,
+            prepared.tokenizer.model(),
+            107,
+            limits,
+        )
+        .unwrap();
+        let optimizer = AdamW::new(model.parameters(), prepared.config.optimizer()).unwrap();
+        let snapshot = CheckpointSnapshot::new(
+            &prepared.identity,
+            prepared.config,
+            &model,
+            &optimizer,
+            CheckpointCounters::default(),
+        )
+        .unwrap();
+        CheckpointCodec::write_atomic(&root, &snapshot).unwrap();
+        let checkpoint = CheckpointCodec::load(
+            &root,
+            &prepared.identity,
+            prepared.config,
+            prepared.tokenizer.model(),
+        )
+        .unwrap();
+        let task_index_sha256 = hex(&Sha256::digest(
+            fs::read(dataset_root.join("task-index.json")).unwrap(),
+        ));
+        let output = score_validation(
+            &prepared,
+            &root,
+            &ScoreValidationArgs {
+                checkpoint_sha256: hex(&checkpoint.digest),
+                tokenizer_sha256,
+                task_index_sha256: task_index_sha256.clone(),
+                work_limit: Some(1_100_000_000),
+                memory_limit_bytes: Some(64 * 1024 * 1024),
+                runtime_limit_seconds: Some(90),
+                context_limit: Some(InferenceLimits::MAX_CONTEXT_TOKENS),
+            },
+            std::time::Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(output["status"], "scored");
+        assert_eq!(output["dataset"]["validation_examples"], 12);
+        assert_eq!(output["dataset"]["dataset_id"], manifest["dataset_id"]);
+        assert_eq!(output["dataset"]["task_index_sha256"], task_index_sha256);
+        assert_eq!(output["dataset"]["public_test_payloads_opened"], false);
+        assert_eq!(
+            output["dataset"]["task_index_includes_public_test_label_metadata"],
+            true
+        );
+        assert_eq!(output["model"]["checkpoint_optimizer_step"], 0);
+        assert!(
+            output["validation"]["mean_completion_token_nll"]
+                .as_f64()
+                .unwrap()
+                .is_finite()
+        );
+        assert_eq!(
+            output["validation"]["per_example"]
+                .as_array()
+                .unwrap()
+                .len(),
+            12
+        );
+        assert!(
+            output["resources"]["inference_work_bound_units"]
+                .as_u64()
+                .unwrap()
+                <= 1_100_000_000
+        );
+        assert!(
+            output["resources"]["owned_memory_peak_bound_bytes"]
+                .as_u64()
+                .unwrap()
+                <= 64 * 1024 * 1024
+        );
+        eprintln!("TASK006_I_V4_SCORE_VALIDATION {}", output);
     }
 
     #[test]
@@ -2575,6 +3238,50 @@ mod tests {
     }
 
     #[test]
+    fn validation_scoring_arguments_require_artifact_and_task_index_identities() {
+        let scratch = Scratch::new("score-validation-arguments");
+        let root = scratch.0.join("artifacts");
+        let valid = vec![
+            "score-validation".to_owned(),
+            "--config".to_owned(),
+            scratch.0.join("experiment.json").display().to_string(),
+            "--artifact-root".to_owned(),
+            root.display().to_string(),
+            "--checkpoint-sha256".to_owned(),
+            "ab".repeat(32),
+            "--tokenizer-sha256".to_owned(),
+            "cd".repeat(32),
+            "--task-index-sha256".to_owned(),
+            "ef".repeat(32),
+            "--work-limit".to_owned(),
+            "1100000000".to_owned(),
+            "--memory-limit-bytes".to_owned(),
+            "67108864".to_owned(),
+            "--runtime-limit-seconds".to_owned(),
+            "90".to_owned(),
+        ];
+        let parsed = parse_args(valid.clone()).unwrap();
+        assert!(parsed.generate.is_none());
+        let score = parsed.score_validation.unwrap();
+        assert_eq!(score.checkpoint_sha256, "ab".repeat(32));
+        assert_eq!(score.tokenizer_sha256, "cd".repeat(32));
+        assert_eq!(score.task_index_sha256, "ef".repeat(32));
+        assert_eq!(score.work_limit, Some(1_100_000_000));
+        assert_eq!(score.memory_limit_bytes, Some(64 * 1024 * 1024));
+        assert_eq!(score.runtime_limit_seconds, Some(90));
+
+        let missing_tokenizer = valid.into_iter().take(7).collect::<Vec<_>>();
+        assert!(matches!(
+            parse_args(missing_tokenizer),
+            Err(ref error) if error.contains("--tokenizer-sha256 is required")
+        ));
+        assert!(is_help_request(&[
+            "score-validation".into(),
+            "--help".into()
+        ]));
+    }
+
+    #[test]
     fn inference_holds_shared_lineage_lock_without_masquerading_as_training() {
         let scratch = Scratch::new("generate-lineage-lock");
         let root = scratch.0.join("artifacts");
@@ -2628,6 +3335,7 @@ mod tests {
     fn subcommand_help_is_successful_without_consuming_prompt_text() {
         assert!(is_help_request(&["run".into(), "--help".into()]));
         assert!(is_help_request(&["generate".into(), "-h".into()]));
+        assert!(is_help_request(&["score-validation".into(), "-h".into()]));
         assert!(!is_help_request(&[
             "generate".into(),
             "--prompt".into(),

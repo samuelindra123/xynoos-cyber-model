@@ -19,7 +19,7 @@ TEMPLATE_SPLITS = {
     "validation": {4, 5},
     "test": {6, 7},
 }
-SPLIT_SEED = "task006-objective-a-v4-parity-canonical-input-split-0"
+SPLIT_SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
 TAG_POOLS = {
     "letter": tuple(string.ascii_lowercase),
     "digit": tuple(string.digits),
@@ -36,6 +36,22 @@ TEMPLATES = {
         "P=parity2({n}) case {tag}={label}",
         "parity2 n={n} case {tag}={label}",
     ),
+}
+TEMPLATE_LENGTH_QUOTAS = {
+    "train": {
+        0: {1: 1, 2: 2, 3: 2},
+        1: {1: 0, 2: 3, 3: 2},
+        2: {1: 0, 2: 3, 3: 2},
+        3: {1: 0, 2: 3, 3: 2},
+    },
+    "validation": {
+        4: {1: 1, 2: 1, 3: 1},
+        5: {1: 1, 2: 1, 3: 1},
+    },
+    "test": {
+        6: {1: 1, 2: 1, 3: 1},
+        7: {1: 1, 2: 1, 3: 1},
+    },
 }
 
 
@@ -84,14 +100,45 @@ def input_group_id(family, inputs):
     return sha(b"XYNOOS-TASK-INPUT-GROUP-V1\0" + family.encode("ascii") + b"\0" + group)
 
 
-def assign_split(group_id, seed):
-    digest = hashlib.sha256(f"1\0{seed}\0{group_id}".encode("ascii")).digest()
-    prefix = int.from_bytes(digest[:8], "big")
-    if prefix * 100 < 80 * 2**64:
-        return "train"
-    if prefix * 100 < 90 * 2**64:
-        return "validation"
-    return "test"
+def expected_stratified_assignments():
+    strata = {}
+    for number in range(256):
+        target = "even" if number % 2 == 0 else "odd"
+        digit_length = len(str(number))
+        group_id = input_group_id("parity", {"integer": number})
+        split_digest = hashlib.sha256(
+            f"1\0{SPLIT_SEED}\0{group_id}".encode("ascii")
+        ).digest()
+        prefix = int.from_bytes(split_digest[:8], "big")
+        if prefix * 100 < 80 * 2**64:
+            split = "train"
+        elif prefix * 100 < 90 * 2**64:
+            split = "validation"
+        else:
+            split = "test"
+        rank = hashlib.sha256(
+            b"XYNOOS-TASK-STRATIFIED-SELECT-V1\0"
+            + SPLIT_SEED.encode("ascii")
+            + b"\0"
+            + bytes.fromhex(group_id)
+        ).digest()
+        strata.setdefault((digit_length, target, split), []).append((rank, group_id))
+
+    expected = {}
+    for digit_length in (1, 2, 3):
+        for target in ("even", "odd"):
+            for split in SPLITS:
+                ranked = sorted(strata.get((digit_length, target, split), []))
+                cursor = 0
+                for template_index in sorted(TEMPLATE_SPLITS[split]):
+                    count = TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
+                    chosen = ranked[cursor : cursor + count]
+                    if len(chosen) != count:
+                        raise ValueError("stratified split quotas exceed a deterministic split")
+                    for _, group_id in chosen:
+                        expected[group_id] = (split, template_index)
+                    cursor += count
+    return expected
 
 
 def tag_category_quotas(split, template_index):
@@ -114,6 +161,16 @@ def expected_tag_assignments(examples):
     category_by_group = {}
     for (split, template_index, _), rows in rows_by_class_template.items():
         quotas = tag_category_quotas(split, template_index)
+        if split == "train":
+            prefix_categories = ["letter", "punctuation"] if template_index == 3 else ["letter", "digit"]
+            ordered = sorted(rows, key=lambda item: item[1]["document_id"])
+            fixed_prefix = ordered[:2]
+            if len(fixed_prefix) != len(prefix_categories):
+                raise ValueError("v4 training tag prefix does not contain two rows")
+            for (group_id, _), category in zip(fixed_prefix, prefix_categories):
+                category_by_group[group_id] = category
+                quotas[category] -= 1
+            rows = [item for item in rows if item not in fixed_prefix]
         ranked = sorted(
             rows,
             key=lambda item: (
@@ -266,6 +323,8 @@ def build():
     manifest = json.loads(manifest_bytes)
     if manifest["group_key_policy"] != "task-input-sha256":
         raise ValueError("v4 must split on semantic task-input groups")
+    if manifest["split_algorithm"] != "sha256-group":
+        raise ValueError("v4 must preserve the native SHA-256 group split validator")
     if manifest["split_seed"] != SPLIT_SEED:
         raise ValueError("v4 must use its separately versioned split seed")
     source_bytes = (DATASET / "sources.jsonl").read_bytes()
@@ -308,6 +367,7 @@ def build():
     exact_duplicates = []
     cross_near_duplicates = []
     near_duplicate_classes = Counter()
+    length_counts = Counter()
     all_pairs = []
     examples = index.get("examples")
     if not isinstance(examples, list) or len(examples) != len(documents):
@@ -324,6 +384,9 @@ def build():
     ]
     if len(set(group_ids)) != len(group_ids):
         raise ValueError("v4 rows must use unique canonical task-input groups")
+    expected_assignments = expected_stratified_assignments()
+    if set(group_ids) != set(expected_assignments):
+        raise ValueError("selected task inputs do not exactly match the deterministic split quotas")
     expected_tags, expected_tag_categories = expected_tag_assignments(examples)
     if set(expected_tags) != set(group_ids):
         raise ValueError("deterministic tag assignment does not exactly cover selected inputs")
@@ -365,8 +428,12 @@ def build():
             raise ValueError(f"task tag differs from the deterministic category-balanced permutation: {row['document_id']}")
         if tag_category(task["tag"]) != expected_tag_categories[group_id]:
             raise ValueError(f"task tag category mismatch: {row['document_id']}")
-        if assign_split(group_id, manifest["split_seed"]) != row["split"]:
-            raise ValueError(f"group-hash split mismatch: {row['document_id']}")
+        if expected_assignments[group_id] != (row["split"], task["template_index"]):
+            raise ValueError(f"stratified input split or template mismatch: {row['document_id']}")
+        digit_length = len(str(task["inputs"]["integer"]))
+        if task.get("operand_decimal_digits") != digit_length:
+            raise ValueError(f"operand length metadata mismatch: {row['document_id']}")
+        length_counts[(row["split"], task["template_index"], task["target"], digit_length)] += 1
         if task["template_index"] not in TEMPLATE_SPLITS[row["split"]]:
             raise ValueError(f"template is assigned to more than one split: {row['document_id']}")
         if task["family"] not in TEMPLATES or not 0 <= task["template_index"] < len(TEMPLATES[task["family"]]):
@@ -596,6 +663,32 @@ def build():
                         f"answer classes are not balanced in {split}/{template_index}"
                     )
 
+    for split in SPLITS:
+        for template_index in sorted(TEMPLATE_SPLITS[split]):
+            for target in ("even", "odd"):
+                observed = {
+                    digit_length: length_counts[(split, template_index, target, digit_length)]
+                    for digit_length in (1, 2, 3)
+                }
+                if observed != TEMPLATE_LENGTH_QUOTAS[split][template_index]:
+                    raise ValueError(
+                        f"decimal operand lengths are not balanced as specified in {split}/{template_index}/{target}"
+                    )
+    validation_length_classes = Counter(
+        (task["operand_decimal_digits"], task["target"])
+        for task in examples
+        if task["split"] == "validation"
+    )
+    validation_length_only_accuracy = sum(
+        max(
+            validation_length_classes[(digit_length, "even")],
+            validation_length_classes[(digit_length, "odd")],
+        )
+        for digit_length in (1, 2, 3)
+    )
+    if validation_length_only_accuracy != 6:
+        raise ValueError("validation admits a decimal-length-only classifier above balanced chance")
+
     category_counts = Counter(
         (
             task["split"],
@@ -638,12 +731,55 @@ def build():
             ):
                 raise ValueError(f"template answer order is not prefix-balanced in {split}")
         if split == "train":
+            first_14 = [families[row["document_id"]] for row in ordered_rows[:14]]
+            if Counter(task["target"] for task in first_14) != {"even": 7, "odd": 7}:
+                raise ValueError("the first 14 training rows must balance answer classes")
+            if Counter(task["template_index"] for task in first_14) != {
+                0: 4, 1: 4, 2: 3, 3: 3
+            }:
+                raise ValueError("the first 14 training rows must cover all templates")
             first_24_counts = Counter(
                 families[row["document_id"]]["template_index"]
                 for row in ordered_rows[:24]
             )
             if dict(first_24_counts) != {index: 6 for index in template_ids}:
                 raise ValueError("the first 24 training rows must cover all four templates evenly")
+            first_16 = [families[row["document_id"]] for row in ordered_rows[:16]]
+            first_16_template_counts = Counter(task["template_index"] for task in first_16)
+            if dict(first_16_template_counts) != {index: 4 for index in template_ids}:
+                raise ValueError("the first 16 training rows must cover all four templates four times")
+            for template_index in template_ids:
+                template_prefix = [
+                    task for task in first_16 if task["template_index"] == template_index
+                ]
+                classes = Counter(task["target"] for task in template_prefix)
+                if classes != {"even": 2, "odd": 2}:
+                    raise ValueError("the first 16 training rows must balance classes per template")
+                lengths_by_class = {
+                    target: Counter(
+                        task["operand_decimal_digits"]
+                        for task in template_prefix
+                        if task["target"] == target
+                    )
+                    for target in ("even", "odd")
+                }
+                if lengths_by_class["even"] != lengths_by_class["odd"]:
+                    raise ValueError("the first 16 training rows leak labels through operand length")
+                expected_prefix_categories = [
+                    "letter", "punctuation"
+                ] if template_index == 3 else ["letter", "digit"]
+                category_prefixes = {
+                    target: [
+                        tag_category(task["tag"])
+                        for task in sorted(
+                            (task for task in template_prefix if task["target"] == target),
+                            key=lambda task: task["document_id"],
+                        )
+                    ]
+                    for target in ("even", "odd")
+                }
+                if any(value != expected_prefix_categories for value in category_prefixes.values()):
+                    raise ValueError("the first 16 training rows leak labels through tag categories")
 
     templates_by_split_family = {
         (split, family): {
@@ -736,6 +872,22 @@ def build():
             }
             for split in SPLITS
         },
+        "decimal_operand_lengths_by_template_and_class": {
+            split: {
+                str(template_index): {
+                    target: {
+                        str(digit_length): length_counts[
+                            (split, template_index, target, digit_length)
+                        ]
+                        for digit_length in (1, 2, 3)
+                    }
+                    for target in ("even", "odd")
+                }
+                for template_index in sorted(TEMPLATE_SPLITS[split])
+            }
+            for split in SPLITS
+        },
+        "validation_length_only_classifier_max_accuracy": validation_length_only_accuracy,
         "tag_categories_by_template_and_class": {
             split: {
                 str(template_index): {
@@ -766,6 +918,11 @@ def build():
         },
         "template_prefix_balanced_order": True,
         "first_24_train_template_counts": {str(index): 6 for index in sorted(TEMPLATE_SPLITS["train"])},
+        "first_16_train_template_counts": {str(index): 4 for index in sorted(TEMPLATE_SPLITS["train"])},
+        "first_16_train_labels_balanced_by_template": True,
+        "first_16_train_operand_lengths_balanced_by_template_and_label": True,
+        "first_14_train_classes_balanced": True,
+        "first_16_train_tag_categories_balanced_by_template_and_label": True,
         "exact_task_prompt_rules_verified": True,
         "semantic_input_groups_unique_across_splits": True,
         "unique_neutral_casefold_tags": True,

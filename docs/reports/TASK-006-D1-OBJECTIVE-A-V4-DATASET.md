@@ -1,34 +1,35 @@
 # TASK 006-D1 — Objective A v4 Dataset Audit
 
-**State:** Remediated synthetic parity dataset candidate; independent review of this revision, human quality review, resource qualification, and experiment admission remain pending.
+**State:** remediated synthetic dataset candidate; independent review of the current revision, human quality review, engine acceptance, resource qualification, private recovery, and experiment admission remain pending. No optimizer update was performed.
 
 ## Dataset identity
 
-- Dataset ID: `3ea3b9c344aa16d72098cf0a183417f09f91aaf49d2ec830dbaf5b323033486b`
-- Manifest SHA-256: `684b71b41a543b0dd45eae3f87953f39a20982b408aff240d1cdf64d9d36f5e5`
-- Tokenizer artifact SHA-256: `654f446377862d9dd003c8551be24dc51c77641077229c072737d7426090da92`
-- Tokenizer fit record SHA-256: `c03d6d78a56aca068a34a424bbb130e5ae18e61b70c59342c0811b1386d83221`
-- Independent audit fixture SHA-256: `1d18614854491f567001b5138e029596d6347e81f4f5dc484043078e6441957c`
-- Unchanged-weight baseline control source: `eb102809cc7f6fe9198e5ec2efce883ee5b2f38b`
+| Artifact | Identity |
+|---|---|
+| Dataset ID | `d740f2bc9a4d062bb87b982f7fa23f0b5cd65d03227f8863affe76012e19d63c` |
+| Manifest SHA-256 | `cd0cac5ab62939cf792d6b7833e17bac91d50faf67855a6f96981429ea790690` |
+| Task-index SHA-256 | `544de1ddd0ddb70995d58784e42dabe82dff00a0bcf63f9cd8e0dfc3763ca6bc` |
+| Document registry SHA-256 | `b5af95de5fd7b3d6e2a20cca7ef7a4ff9872bd280be33b0b1874b31768d7d27b` |
+| Tokenizer artifact SHA-256 | `c642589d438b8802083379f9d9e0a416fcd018b54576f487e68fb31e8cf71ced` |
+| Tokenizer fit-record SHA-256 | `8decd11b27554f99c3ccef51c82d0ac4fdbd2e273b8e3f22163f3e63dad80340` |
+| Independent audit fixture SHA-256 | `046c9ea675c01b377678b6740e12375dd6fe8c9dbdfd9270d17acdfe55fbb332` |
 
-## Construction and checks
+The source registry SHA-256 is `ac41fa14ca357c81924c3756607397fc4da44ce1e5a158050b9b8fd411fabb9e`. The tokenizer has 292 entries, including 32 BPE merges fitted only on the 40 training records. The dataset version and source revision are both `2`.
 
-V4 tests one rule: classify an integer from 0 through 255 as `even` or `odd`. Its 64 project-authored examples split into 40 training, 12 validation, and 12 public test rows. Each split is balanced 50/50 by answer. Every template is also balanced: five examples of each class for each of four training templates, and three examples of each class for each held-out template. Templates are exclusive to their assigned split, while every template uses the same `=` completion delimiter.
+## Construction and independent checks
 
-The deterministic generator selects unique semantic input groups by a versioned SHA-256 split and assigns examples across templates in round-robin order. Every prefix keeps template counts within one row and keeps each template's answer counts within one. The first 24 training rows contain six examples from each training template, so an early capped run cannot see only a subset of the training syntax.
+The controlled task classifies integers from 0 through 255 as even or odd. The corpus contains 40 training, 12 validation, and 12 public test examples. Four prompt templates are reserved for training, two for validation, and two for test. Each split is balanced by class and by template. Validation and test each contain exactly one example for every combination of decimal operand length (1, 2, or 3 digits) and answer class within each template. A length-only classifier therefore reaches at most 6/12 validation accuracy.
 
-Each row has one unique printable case tag. Tag categories (lowercase letter, digit, or punctuation) are assigned with domain-separated hashes and equal category quotas for even and odd examples within every template. The audit independently reconstructs the assignment, checks raw and case-folded uniqueness, and verifies category counts. A tag's category therefore does not identify the answer; unique tag values do not repeat across examples. The tags also keep all 64 generation prompts at verified BPE token boundaries, with identical standalone and full-sequence-prefix encodings.
+The 14-row training prefix used by the candidate schedule is class-balanced 7/7 and includes all four training templates with counts 4, 4, 3, and 3. The first 16 rows contain four rows per template, two examples per class per template, and equal operand-length distributions for both classes within each template. The independent audit verifies these prefix properties as well as the deterministic selection and ordering.
 
-The separate standard-library audit recomputes provenance, hashes, split assignment, task answers and prompt text, class and tag-category balance, prefix ordering, duplicate diagnostics, tokenizer fitting, BPE spans, and the expected fixture. It found no cross-split exact duplicates, semantic input overlap, or pairs at or above the 0.82 character-trigram threshold; the maximum measured similarity was 0.551724. The tokenizer has 292 entries, including 32 BPE merges fitted only on the 40 training records.
+Semantic input groups retain the dataset validator's `sha256-group` split contract. A separately versioned seed and a domain-separated selection hash choose examples within strata defined by decimal length, target, and split. The native and independent standard-library implementations reconstruct the split and selection. All tags are unique; tag-category quotas match between classes within each template. The task uses a shared `=` completion delimiter. The audit found no cross-split duplicate semantic input or exact prompt; maximum cross-split character-trigram Jaccard similarity was 0.535714, below the fixed 0.82 diagnostic threshold.
 
-Payloads encode to 5–18 BPE tokens. The runtime adds BOS and EOS and emits one padded `B=1, T=32` sample per document. Full-stream supervised target counts are 274 training, 197 validation, and 114 test positions. The Objective A data test verifies train-only tokenizer identity, EOS placement, padding and loss masks, zero dropped tails, all rows yielded, and exact deterministic batch replay. A second test exercises the production CLI stream configuration on the v4 train and validation splits without constructing a trainer or performing an optimizer update; it confirms 40 and 12 nonempty batches respectively.
+All 64 prompt prefixes end on BPE boundaries, and each `=even` or `=odd` continuation is one token (IDs 276 and 277). Payloads contain 4–18 BPE tokens. The native `B=1, T=32` stream retains every row without truncation: supervised targets are 263 train, 192 validation, and 103 test. The label starts inside a token in all examples, so strict label-only training loss is unavailable; the protocol instead scores the one-token class continuation over the complete vocabulary. The unchanged-weight control and native inference scorer both use the same legal-token greedy rule.
 
-The label text begins inside a BPE token in all 64 rows because the delimiter and label may merge, so strict label-only training loss is unavailable. However, each complete first continuation (`=even` or `=odd`) is exactly one BPE token, with stable IDs 276 and 277, in all rows. The controlled-task metrics are full-vocabulary next-token negative log likelihood for that completion token and exact class accuracy under the native inference decoder's greedy policy (forbidden-token filtering and lowest-token-ID tie breaking), evaluated at each verified validation prompt. The baseline control asserts that each prompt prefix and completion target match the corresponding production stream positions. Full-sequence token-weighted validation cross-entropy remains a secondary language-modeling metric. None of these metrics demonstrates cybersecurity capability or broad generalization.
+The baseline reads task-index metadata that includes public-test labels, but does not open or score public-test payloads. The test split is visible in the public repository and is not an untouched hidden holdout. It is excluded from model selection. The independent audit is automated and AI-authored; no human quality review has occurred.
 
-## Limits and disposition
+## Reproducibility and limits
 
-This is an AI-authored synthetic software control with one task family, one source, and small held-out splits. The public test is visible in Git, has not been used for model selection, and is not a hidden holdout. The audit and engineering review are automated; no human quality review has occurred.
+`python3 tools/task006_objective_a_v4.py --check`, `python3 tools/task006_objective_a_v4_audit.py --check`, and `python3 tools/check_repository.py` passed for this revision. The audit fixture is independently recomputed by standard-library code and checks provenance, hashes, split membership, class and length balance, tag assignments, template separation, duplicates, tokenizer fitting, token boundaries, and the expected report.
 
-The dataset supports preparation of a narrow controlled parity-learning experiment after the remaining scientific, resource, persistence, provider, engine acceptance, and run authorization gates pass. It cannot establish statistical generalization, broad reasoning, cybersecurity knowledge, or production capability. V3 remains a historical software control and is not admitted for rule-learning evaluation because of its semantic progression split defect and previously observed public test.
-
-The clean-source, zero-update baseline control used the native Transformer with random initialization seed 107. On all 12 validation prompts, completion-token NLL over all 292 logits was `5.766701540`, native-greedy exact class accuracy was `0/12`, full-sequence token-weighted cross-entropy was `5.754650636`, and measured model forward work was `802,409,448` units. The model's weights were unchanged. The control loads the complete task-index metadata, including public-test labels, reads training payloads to fit the tokenizer, and opens and scores validation payloads. It does not open or score public-test payloads, construct a trainer, or apply an optimizer update. The public test remains visible in Git and is not a hidden holdout. These are reproducible initial metrics, not a training result or an acceptance threshold. No training dispatch or trained artifact was produced.
+This corpus is a small, project-authored synthetic software control. It can support a narrowly scoped parity-learning pilot after review and admission gates pass. It cannot establish statistical generalization, broad reasoning, cybersecurity knowledge, or production capability. Objective A v3 remains a historical control and is not admitted for rule-learning evaluation.

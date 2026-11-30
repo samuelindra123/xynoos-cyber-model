@@ -1,1 +1,1 @@
-parity2 242 case }=even
+parity2 18 case 7=even

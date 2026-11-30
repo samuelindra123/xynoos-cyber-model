@@ -1,1 +1,1 @@
-parity2 156 case (=even
+parity2 58 case x=even

@@ -1,1 +1,1 @@
-parity2[35] case h=odd
+parity2[80] case i=even

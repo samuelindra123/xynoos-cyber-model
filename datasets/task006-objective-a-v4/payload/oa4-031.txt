@@ -1,1 +1,1 @@
-parity2 75 case 4=odd
+parity2 223 case ?=odd

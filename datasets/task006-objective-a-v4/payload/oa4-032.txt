@@ -1,1 +1,1 @@
-parity2[127] case )=odd
+parity2[180] case e=even

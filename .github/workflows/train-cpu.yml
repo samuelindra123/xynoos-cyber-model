@@ -7,6 +7,14 @@ on:
         description: Repository-relative immutable xynoos-train JSON configuration
         required: true
         type: string
+      source_revision:
+        description: Exact clean source commit attested by the immutable configuration
+        required: true
+        type: string
+      config_sha256:
+        description: SHA-256 of the immutable configuration file
+        required: true
+        type: string
       authorize_training_run:
         description: Explicitly authorize the finite run described by this configuration
         required: true
@@ -29,33 +37,53 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Check out the dispatched source revision
+      - name: Check out the configuration and dataset revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: config-revision
+
+      - name: Check out the independently attested source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 1
+          path: source
 
       - name: Validate immutable configuration and strict experiment caps
         env:
           CONFIG_PATH: ${{ inputs.config_path }}
-          EXPECTED_SHA: ${{ github.sha }}
-          WORKSPACE: ${{ github.workspace }}
+          CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          SOURCE_SHA: ${{ inputs.source_revision }}
+          CONFIG_REF_SHA: ${{ github.sha }}
+          CONFIG_WORKSPACE: ${{ github.workspace }}/config-revision
+          SOURCE_WORKSPACE: ${{ github.workspace }}/source
           RUN_AUTHORIZED: ${{ inputs.authorize_training_run }}
         run: |
           python3 - <<'PY'
+          import hashlib
           import json
           import os
+          import re
           import subprocess
           from pathlib import Path
 
-          workspace = Path(os.environ["WORKSPACE"]).resolve(strict=True)
+          config_workspace = Path(os.environ["CONFIG_WORKSPACE"]).resolve(strict=True)
+          source_workspace = Path(os.environ["SOURCE_WORKSPACE"]).resolve(strict=True)
           raw_config_path = os.environ["CONFIG_PATH"]
           if any(ord(char) < 32 or ord(char) == 127 for char in raw_config_path):
               raise SystemExit("config_path may not contain control characters")
           relative = Path(raw_config_path)
           if relative.is_absolute() or ".." in relative.parts or not relative.parts:
               raise SystemExit("config_path must be repository-relative without parent traversal")
-          current = workspace
+          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_SHA"]):
+              raise SystemExit("source_revision must be a lowercase 40-character commit SHA")
+          if not re.fullmatch(r"[0-9a-f]{64}", os.environ["CONFIG_SHA256"]):
+              raise SystemExit("config_sha256 must be a lowercase SHA-256 value")
+          current = config_workspace
           for part in relative.parts:
               if part in ("", "."):
                   continue
@@ -63,17 +91,41 @@ jobs:
               if current.is_symlink():
                   raise SystemExit("configuration path may not include symlinks")
           config_path = current.resolve(strict=True)
-          if workspace not in config_path.parents or not config_path.is_file() or config_path.stat().st_size > 16384:
+          if config_workspace not in config_path.parents or not config_path.is_file() or config_path.stat().st_size > 16384:
               raise SystemExit("configuration must be a regular repository file no larger than 16 KiB")
-          config = json.loads(config_path.read_text(encoding="utf-8"))
+          config_bytes = config_path.read_bytes()
+          if hashlib.sha256(config_bytes).hexdigest() != os.environ["CONFIG_SHA256"]:
+              raise SystemExit("configuration bytes do not match the externally supplied digest")
+          config = json.loads(config_bytes)
           if config.get("schema_version") != 2:
               raise SystemExit("training configuration must use schema version 2")
           if config.get("repository_id") != "samuelindra123/xynoos-cyber-model":
               raise SystemExit("configuration repository_id does not match this repository")
-          if config.get("source_revision") != os.environ["EXPECTED_SHA"]:
-              raise SystemExit("configuration source_revision does not match the dispatched commit")
-          if subprocess.run(["git", "status", "--porcelain"], check=True, capture_output=True, text=True).stdout:
-              raise SystemExit("dispatched checkout is not clean")
+          if config.get("source_revision") != os.environ["SOURCE_SHA"]:
+              raise SystemExit("configuration source_revision does not match the external source SHA")
+          source_head = subprocess.run(
+              ["git", "-C", str(source_workspace), "rev-parse", "HEAD"],
+              check=True, capture_output=True, text=True,
+          ).stdout.strip()
+          config_head = subprocess.run(
+              ["git", "-C", str(config_workspace), "rev-parse", "HEAD"],
+              check=True, capture_output=True, text=True,
+          ).stdout.strip()
+          if source_head != os.environ["SOURCE_SHA"] or config_head != os.environ["CONFIG_REF_SHA"]:
+              raise SystemExit("checked out source or config revision differs from its external binding")
+          for checkout in (source_workspace, config_workspace):
+              status = subprocess.run(
+                  ["git", "-C", str(checkout), "status", "--porcelain"],
+                  check=True, capture_output=True, text=True,
+              ).stdout
+              if status:
+                  raise SystemExit("source and configuration checkouts must be clean")
+          ancestry = subprocess.run(
+              ["git", "-C", str(config_workspace), "merge-base", "--is-ancestor", source_head, config_head],
+              check=False, capture_output=True,
+          )
+          if ancestry.returncode != 0:
+              raise SystemExit("configuration revision must descend from the attested source revision")
           if config.get("source_kind") != "manifest-v1-stream":
               raise SystemExit("unsupported standard source kind")
 
@@ -102,26 +154,33 @@ jobs:
               "autograd.bytes": (autograd["bytes"], 64 * 1024 * 1024),
               "max_runtime_seconds": (limits["max_runtime_seconds"], 120),
               "max_attempt_runtime_seconds": (limits["max_attempt_runtime_seconds"], 90),
-              "checkpoint_every_updates": (limits["checkpoint_every_updates"], 6),
-              "validation_every_updates": (limits["validation_every_updates"], 6),
+              "checkpoint_every_updates": (limits["checkpoint_every_updates"], 24),
+              "validation_every_updates": (limits["validation_every_updates"], 24),
           }
           for name, (value, maximum) in caps.items():
               if not isinstance(value, int) or isinstance(value, bool) or value <= 0 or value > maximum:
                   raise SystemExit(f"{name} must be positive and no greater than {maximum}")
-          if limits["max_updates"] != schedule["total_updates"]:
-              raise SystemExit("max_updates must equal schedule.total_updates")
-          if limits["checkpoint_every_updates"] != 6 or limits["validation_every_updates"] != 6:
-              raise SystemExit("checkpoint and validation cadence must be exactly six updates")
+          if limits["max_updates"] < schedule["total_updates"]:
+              raise SystemExit("max_updates must allow the complete schedule and any bounded retry")
+          if limits["checkpoint_every_updates"] > schedule["total_updates"]:
+              raise SystemExit("checkpoint cadence may not exceed the update schedule")
+          if limits["validation_every_updates"] != schedule["total_updates"]:
+              raise SystemExit("validation must run once at the final scheduled update")
           if limits["supervised_tokens"] > limits["consumed_tokens"]:
               raise SystemExit("supervised_tokens may not exceed consumed_tokens")
           if os.environ["RUN_AUTHORIZED"] not in ("true", "false"):
               raise SystemExit("invalid authorization input")
-          Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8").write(f"CONFIG_ABS={config_path}\n")
-          print(f"Validated config for {config['experiment_id']} at {config['source_revision']}")
+          env_file = Path(os.environ["GITHUB_ENV"])
+          with env_file.open("a", encoding="utf-8") as output:
+              output.write(f"CONFIG_ABS={config_path}\n")
+              output.write(f"SOURCE_ABS={source_workspace}\n")
+          print(f"Validated config for {config['experiment_id']} at source {config['source_revision']}")
+          print(f"Configuration revision: {config_head}; SHA-256: {os.environ['CONFIG_SHA256']}")
           print(f"Training dispatch authorized: {os.environ['RUN_AUTHORIZED']}")
           PY
 
       - name: Install and verify pinned Rust toolchain
+        working-directory: ${{ github.workspace }}/source
         run: |
           rustup install --no-self-update
           expected_version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
@@ -129,12 +188,13 @@ jobs:
           cargo fetch --locked
 
       - name: Build native executable
+        working-directory: ${{ github.workspace }}/source
         run: cargo build -p xynoos-training --bin xynoos-train --release --locked --offline
 
       - name: Validate without constructing the model
         id: validate
         env:
-          TRAIN_BIN: ${{ github.workspace }}/target/release/xynoos-train
+          TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -149,7 +209,7 @@ jobs:
         id: execute
         if: ${{ success() && inputs.authorize_training_run }}
         env:
-          TRAIN_BIN: ${{ github.workspace }}/target/release/xynoos-train
+          TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT"
@@ -157,7 +217,7 @@ jobs:
       - name: Verify runtime artifacts and produce integrity manifest
         if: ${{ always() && inputs.authorize_training_run && steps.validate.outcome == 'success' }}
         env:
-          TRAIN_BIN: ${{ github.workspace }}/target/release/xynoos-train
+          TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
           EXECUTION_OUTCOME: ${{ steps.execute.outcome }}
           RUN_ID: ${{ github.run_id }}
         run: |

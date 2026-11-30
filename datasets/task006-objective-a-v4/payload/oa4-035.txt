@@ -1,1 +1,1 @@
-parity2 96 case i=even
+parity2 132 case _=even

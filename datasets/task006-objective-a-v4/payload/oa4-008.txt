@@ -1,1 +1,1 @@
-parity2[115] case x=odd
+parity2[64] case k=even

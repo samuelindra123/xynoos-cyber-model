@@ -1,1 +1,1 @@
-parity(173) id $=odd
+parity(7) id b=odd

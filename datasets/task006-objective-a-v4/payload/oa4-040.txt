@@ -1,1 +1,1 @@
-parity2[255] case `=odd
+parity2[206] case \=even

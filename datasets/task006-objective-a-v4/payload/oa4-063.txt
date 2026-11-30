@@ -1,1 +1,1 @@
-P=parity2(91) case 6=odd
+P=parity2(235) case u=odd

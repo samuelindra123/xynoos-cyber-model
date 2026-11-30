@@ -1,1 +1,1 @@
-parity2:234 case &=even
+parity2:114 case ~=even

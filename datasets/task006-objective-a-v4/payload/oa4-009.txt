@@ -1,1 +1,1 @@
-parity2(122) case [=even
+parity2(22) case 6=even

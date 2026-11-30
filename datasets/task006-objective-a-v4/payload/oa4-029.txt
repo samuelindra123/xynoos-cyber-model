@@ -1,1 +1,1 @@
-parity2(77) case q=odd
+parity2(247) case %=odd
