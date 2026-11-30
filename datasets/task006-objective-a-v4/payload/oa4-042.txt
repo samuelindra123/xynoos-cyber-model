@@ -1,1 +1,1 @@
-parity-case[6] id m=even
+parity-case[2] id u=even

@@ -1,1 +1,1 @@
-parity2[64] case k=even
+parity2[46] case k=even

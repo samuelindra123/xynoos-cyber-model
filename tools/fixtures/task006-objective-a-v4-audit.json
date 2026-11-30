@@ -10,70 +10,70 @@
       4
     ],
     "oa4-002": [
-      4
-    ],
-    "oa4-003": [
       5
     ],
+    "oa4-003": [
+      3
+    ],
     "oa4-004": [
-      4
+      5
     ],
     "oa4-005": [
       4
     ],
     "oa4-006": [
-      4
+      5
     ],
     "oa4-007": [
-      5
+      4
     ],
     "oa4-008": [
-      5
+      4
     ],
     "oa4-009": [
-      4
+      5
     ],
     "oa4-010": [
       5
     ],
     "oa4-011": [
-      3
+      4
     ],
     "oa4-012": [
       4
     ],
     "oa4-013": [
-      4
+      5
     ],
     "oa4-014": [
-      4
+      5
     ],
     "oa4-015": [
-      3
+      4
     ],
     "oa4-016": [
-      5
+      4
     ],
     "oa4-017": [
       5
     ],
     "oa4-018": [
-      4
+      5
     ],
     "oa4-019": [
-      4
+      5
     ],
     "oa4-020": [
-      4
+      5
     ],
     "oa4-021": [
-      5
+      4
     ],
     "oa4-022": [
       4
     ],
     "oa4-023": [
-      4
+      5
     ],
     "oa4-024": [
       5
@@ -82,37 +82,37 @@
       5
     ],
     "oa4-026": [
-      5
+      4
     ],
     "oa4-027": [
-      5
+      4
     ],
     "oa4-028": [
-      6
-    ],
-    "oa4-029": [
       5
     ],
+    "oa4-029": [
+      6
+    ],
     "oa4-030": [
-      4
+      5
     ],
     "oa4-031": [
       5
     ],
     "oa4-032": [
-      6
+      5
     ],
     "oa4-033": [
-      5
+      6
     ],
     "oa4-034": [
-      4
-    ],
-    "oa4-035": [
       5
     ],
+    "oa4-035": [
+      6
+    ],
     "oa4-036": [
-      7
+      5
     ],
     "oa4-037": [
       5
@@ -124,10 +124,10 @@
       4
     ],
     "oa4-040": [
-      6
+      5
     ],
     "oa4-041": [
-      11
+      10
     ],
     "oa4-042": [
       15
@@ -172,10 +172,10 @@
       6
     ],
     "oa4-056": [
-      5
+      6
     ],
     "oa4-057": [
-      6
+      7
     ],
     "oa4-058": [
       7
@@ -184,13 +184,13 @@
       7
     ],
     "oa4-060": [
-      7
+      6
     ],
     "oa4-061": [
-      7
+      8
     ],
     "oa4-062": [
-      7
+      8
     ],
     "oa4-063": [
       7
@@ -355,7 +355,7 @@
   },
   "cross_split_near_duplicate_pair_count": 0,
   "cross_split_near_duplicate_pairs": [],
-  "dataset_id": "d740f2bc9a4d062bb87b982f7fa23f0b5cd65d03227f8863affe76012e19d63c",
+  "dataset_id": "2c833b0cd69b40cfce27aa6843da3d378ac37bb1c8a90bacde761c3fc1a8c22c",
   "decimal_operand_lengths_by_template_and_class": {
     "test": {
       "6": {
@@ -460,7 +460,7 @@
       }
     }
   },
-  "document_registry_sha256": "b5af95de5fd7b3d6e2a20cca7ef7a4ff9872bd280be33b0b1874b31768d7d27b",
+  "document_registry_sha256": "f55b0dbab29761d91581a935a1edf9473d3ded2750902b9d711f9675544a7c74",
   "exact_task_prompt_rules_verified": true,
   "first_14_train_classes_balanced": true,
   "first_16_train_labels_balanced_by_template": true,
@@ -498,8 +498,8 @@
     "64 answer starts fall inside a BPE token; answer-bearing loss includes the intersecting token and is not strict answer-only loss for those rows.",
     "This is AI-authored project synthetic data with an independent automated audit; a human quality review remains required before experiment admission."
   ],
-  "manifest_sha256": "cd0cac5ab62939cf792d6b7833e17bac91d50faf67855a6f96981429ea790690",
-  "max_cross_split_character_trigram_jaccard": 0.535714,
+  "manifest_sha256": "f9fdae32396173da88070696643d464a20e45a95337d9f4e1aa280c99c2ef103",
+  "max_cross_split_character_trigram_jaccard": 0.518519,
   "near_duplicate_threshold": 0.82,
   "normalized_exact_cross_split_duplicates": [],
   "public_test_used_for_model_selection": false,
@@ -511,11 +511,11 @@
   },
   "schema_version": 1,
   "semantic_input_groups_unique_across_splits": true,
-  "source_registry_sha256": "ac41fa14ca357c81924c3756607397fc4da44ce1e5a158050b9b8fd411fabb9e",
+  "source_registry_sha256": "f78cc27413c589b962a8c253fc111658baa5746a71da167099247b3504e52a99",
   "supervised_targets_by_split": {
-    "test": 103,
-    "train": 263,
-    "validation": 192
+    "test": 106,
+    "train": 267,
+    "validation": 191
   },
   "tag_categories_balanced_by_template_and_answer": true,
   "tag_categories_by_template_and_class": {
@@ -633,7 +633,7 @@
       "parity": 12
     }
   },
-  "task_index_sha256": "544de1ddd0ddb70995d58784e42dabe82dff00a0bcf63f9cd8e0dfc3763ca6bc",
+  "task_index_sha256": "cd903273ddb7263e15f351b81ec2585efdf8a0bd4de19b5269a02bfb8b4d690f",
   "template_overlap_between_splits": {
     "train_vs_test/parity": [],
     "train_vs_validation/parity": [],
@@ -662,15 +662,26 @@
       ]
     }
   },
-  "tokenizer_artifact_sha256": "c642589d438b8802083379f9d9e0a416fcd018b54576f487e68fb31e8cf71ced",
+  "tokenizer_artifact_sha256": "ec4eb6fbdde8e8a0f7587dc97725ca2c5ad2889f4cc3ace2b21a15a7ee0a6fa7",
   "tokenizer_fit": {
     "artifact_recomputed_by_separate_standard_library_audit": true,
     "fit_records": 40,
     "fit_split": "train",
     "heldout_rows_used_in_fit": 0,
-    "train_manifest_sha256_recomputed": "a7b558b088fdca92628813cee02c230fefde1f4b83d7b1d0e954fc938c4d206e"
+    "train_manifest_sha256_recomputed": "7dff5f4a2142c91f8ceec2bc0395f42041e4b6a5baa917ccd746c117a8eec4ad"
   },
-  "tokenizer_fit_record_sha256": "8decd11b27554f99c3ccef51c82d0ac4fdbd2e273b8e3f22163f3e63dad80340",
+  "tokenizer_fit_record_sha256": "608232fae592ed7667bdca4730622474fb3ee6c9b9982c230d81889c4428f3aa",
   "unique_neutral_casefold_tags": true,
+  "validation_first_decimal_digit_parity_classifier_max_accuracy": 8,
+  "validation_first_decimal_digit_parity_counts": {
+    "0": {
+      "even": 2,
+      "odd": 0
+    },
+    "1": {
+      "even": 4,
+      "odd": 6
+    }
+  },
   "validation_length_only_classifier_max_accuracy": 6
 }

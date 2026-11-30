@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use xynoos_autograd::{AdamWConfig, ResourceLimits};
 use xynoos_data::{
-    BatchConfig, Dataset, DatasetLimits, FittedTokenizer, ManifestValidator, Split, StreamConfig,
-    Tail,
+    BatchConfig, Dataset, DatasetLimits, DocumentRecord, FittedTokenizer, ManifestValidator, Split,
+    StreamConfig, Tail,
 };
 use xynoos_tokenizer::{Boundaries, SpecialDecodePolicy, TokenizerLimits};
 use xynoos_training::{
@@ -381,6 +381,11 @@ fn dispatch(args: Args) -> Result<(), i32> {
                             "configuration_sha256": hex(&data.configuration_digest),
                             "cursor": data.cursor,
                             "optimizer_step": data.optimizer_step,
+                            "parameter_sha256": checkpoint_parameter_sha256(&data.parameters),
+                            "first_moments_sha256": checkpoint_moment_sha256(b"XYNOOS-ADAMW-M1-V1\0", &data.first_moments),
+                            "second_moments_sha256": checkpoint_moment_sha256(b"XYNOOS-ADAMW-M2-V1\0", &data.second_moments),
+                            "first_moment_nonzero_values": checkpoint_nonzero_values(&data.first_moments),
+                            "second_moment_nonzero_values": checkpoint_nonzero_values(&data.second_moments),
                             "beta1_power_bits": format!("{:016x}", data.beta1_power.to_bits()),
                             "beta2_power_bits": format!("{:016x}", data.beta2_power.to_bits()),
                             "counters": {
@@ -971,13 +976,81 @@ fn validate_inference_runtime_cap(
 }
 
 fn validate_inference_memory_cap(memory_limit: usize) -> CliResult<()> {
-    if memory_limit > ResourceLimits::MAX_BYTES {
+    if memory_limit == 0 || memory_limit > ResourceLimits::MAX_BYTES {
         return Err(format!(
-            "inference memory limit exceeds the {}-byte project ceiling",
+            "inference memory limit must be positive and no greater than the {}-byte project ceiling",
             ResourceLimits::MAX_BYTES
         ));
     }
     Ok(())
+}
+
+fn tokenizer_encoding_work_bound(merge_count: usize, input_bytes: usize) -> CliResult<u64> {
+    if merge_count == 0 || input_bytes < 2 {
+        return Ok(0);
+    }
+    let windows = input_bytes - 1;
+    let successful_passes = merge_count.min(windows);
+    let scan_passes = successful_passes
+        .checked_add(1)
+        .ok_or("tokenizer work bound overflow")?;
+    let binary_search_steps = usize::BITS - merge_count.leading_zeros();
+    let per_window_work = (binary_search_steps as usize)
+        .checked_add(1)
+        .ok_or("tokenizer work bound overflow")?;
+    let total = windows
+        .checked_mul(per_window_work)
+        .and_then(|work| work.checked_mul(scan_passes))
+        .and_then(|work| {
+            successful_passes
+                .checked_mul(input_bytes)
+                .and_then(|replace_work| work.checked_add(replace_work))
+        })
+        .and_then(|work| work.checked_add(input_bytes))
+        .ok_or("tokenizer work bound overflow")?;
+    u64::try_from(total).map_err(|_| "tokenizer work bound does not fit in u64".into())
+}
+
+fn validation_preparation_work_bounds(
+    merge_count: usize,
+    records: &[DocumentRecord],
+    source_byte_limit: usize,
+) -> CliResult<(u64, u64)> {
+    let mut validation_records = 0usize;
+    let mut source_work = u64::try_from(
+        INFERENCE_CLI_METADATA_BOUND
+            .checked_mul(4)
+            .ok_or("task-index preparation work bound overflow")?,
+    )
+    .map_err(|_| "task-index preparation work bound does not fit in u64")?;
+    let mut tokenizer_work = 0u64;
+    for record in records
+        .iter()
+        .filter(|record| record.split == Split::Validation)
+    {
+        if record.byte_length > source_byte_limit {
+            return Err("validation source exceeds its immutable byte limit".into());
+        }
+        let one_encoding = tokenizer_encoding_work_bound(merge_count, record.byte_length)?;
+        let four_encodings = one_encoding
+            .checked_mul(4)
+            .ok_or("tokenizer preparation work bound overflow")?;
+        tokenizer_work = tokenizer_work
+            .checked_add(four_encodings)
+            .ok_or("tokenizer preparation work bound overflow")?;
+        let payload_source_work = u64::try_from(record.byte_length)
+            .map_err(|_| "validation payload size does not fit in u64")?
+            .checked_mul(3)
+            .ok_or("validation source work bound overflow")?;
+        source_work = source_work
+            .checked_add(payload_source_work)
+            .ok_or("validation source work bound overflow")?;
+        validation_records += 1;
+    }
+    if validation_records != 12 {
+        return Err("validation tokenizer admission requires exactly twelve source records".into());
+    }
+    Ok((source_work, tokenizer_work))
 }
 
 fn parse_cli_value<T: std::str::FromStr>(value: &str, label: &str) -> CliResult<T> {
@@ -1657,6 +1730,75 @@ fn score_validation(
     if args.tokenizer_sha256 != hex(&prepared.identity.tokenizer_sha256()) {
         return Err("tokenizer identity does not match --tokenizer-sha256".into());
     }
+    let memory_limit = args.memory_limit_bytes.unwrap_or(
+        prepared
+            .config
+            .limits()
+            .owned_memory_bytes()
+            .min(ResourceLimits::MAX_BYTES),
+    );
+    validate_inference_memory_cap(memory_limit)?;
+    let scoring_metadata_bound = INFERENCE_CLI_METADATA_BOUND
+        .checked_mul(9)
+        .ok_or("validation scoring metadata memory bound overflow")?;
+    let external_memory = prepared
+        .inference_external_memory_bytes
+        .checked_add(scoring_metadata_bound)
+        .ok_or("validation scoring external memory bound overflow")?;
+    let model_memory_limit = memory_limit
+        .checked_sub(external_memory)
+        .filter(|&bytes| bytes > 0)
+        .ok_or("dataset, tokenizer, and task-index state exceed the inference memory limit")?;
+
+    let work_limit = args.work_limit.unwrap_or(
+        prepared
+            .config
+            .limits()
+            .cumulative_work()
+            .min(InferenceLimits::MAX_WORK_UNITS),
+    );
+    if work_limit == 0 || work_limit > InferenceLimits::MAX_WORK_UNITS {
+        return Err(
+            "validation scoring work limit must be positive and within the project ceiling".into(),
+        );
+    }
+    let runtime_limit = args.runtime_limit_seconds.unwrap_or(
+        prepared
+            .config
+            .limits()
+            .max_attempt_runtime()
+            .as_secs()
+            .min(InferenceLimits::MAX_RUNTIME.as_secs()),
+    );
+    let runtime_duration = validate_inference_runtime_cap(
+        runtime_limit,
+        prepared.config.limits().max_attempt_runtime().as_secs(),
+    )?;
+    let _ = remaining_runtime(command_started, runtime_duration)?;
+    let context_limit = args
+        .context_limit
+        .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
+    if context_limit == 0 || context_limit > InferenceLimits::MAX_CONTEXT_TOKENS {
+        return Err("validation context limit must be within the native inference ceiling".into());
+    }
+    let (validation_source_work_bound, validation_tokenizer_work_bound) =
+        validation_preparation_work_bounds(
+            prepared.tokenizer.model().merges().len(),
+            prepared.dataset.records(),
+            prepared
+                .config
+                .validation_limits()
+                .max_source_bytes()
+                .min(DatasetLimits::MAX.document_bytes),
+        )?;
+    let validation_preparation_work_bound = validation_source_work_bound
+        .checked_add(validation_tokenizer_work_bound)
+        .ok_or("validation preparation work bound overflow")?;
+    let scoring_work_limit = work_limit
+        .checked_sub(validation_preparation_work_bound)
+        .filter(|&remaining| remaining > 0)
+        .ok_or("work limit cannot cover bounded validation tokenizer preparation")?;
+
     let index_path = prepared.dataset_root.join("task-index.json");
     let index_metadata = fs::symlink_metadata(&index_path)
         .map_err(|error| format!("task-index metadata: {error}"))?;
@@ -1833,7 +1975,7 @@ fn score_validation(
         let completion = tokenizer
             .encode_bytes(&payload[prompt_end..target_end], TokenizerLimits::MAX)
             .map_err(|error| format!("validation completion tokenization: {error:?}"))?;
-        if completion.len() != 1 {
+        if completion.len() != 1 || payload_tokens.get(prompt_tokens.len()) != completion.first() {
             return Err("validation class completion is not a single tokenizer token".into());
         }
         let prompt_with_bos = tokenizer
@@ -1865,58 +2007,27 @@ fn score_validation(
     if contexts.len() != 12 {
         return Err("Objective A v4 validation split must contain exactly twelve examples".into());
     }
-    if validation_strata.len() != 12 || validation_strata.values().any(|&count| count != 1) {
+    let expected_validation_strata: std::collections::BTreeMap<_, _> = (4..=5)
+        .flat_map(|template| {
+            (1..=3).flat_map(move |digits| {
+                [false, true].map(move |is_even| ((template, digits, is_even), 1usize))
+            })
+        })
+        .collect();
+    if validation_strata != expected_validation_strata {
         return Err(
-            "validation split must balance digit length and class within each template".into(),
+            "validation split must contain exactly each held-out template × digit-length × class stratum".into(),
         );
     }
-
-    let memory_limit = args.memory_limit_bytes.unwrap_or(
-        prepared
-            .config
-            .limits()
-            .owned_memory_bytes()
-            .min(ResourceLimits::MAX_BYTES),
-    );
-    validate_inference_memory_cap(memory_limit)?;
-    let scoring_metadata_bound = index_bytes
-        .len()
-        .checked_mul(8)
-        .and_then(|bytes| bytes.checked_add(INFERENCE_CLI_METADATA_BOUND))
-        .ok_or("validation scoring metadata memory bound overflow")?;
-    let external_memory = prepared
-        .inference_external_memory_bytes
-        .checked_add(scoring_metadata_bound)
-        .ok_or("validation scoring external memory bound overflow")?;
-    let model_memory_limit = memory_limit
-        .checked_sub(external_memory)
-        .filter(|&bytes| bytes > 0)
-        .ok_or("dataset, tokenizer, and task-index state exceed the inference memory limit")?;
-    let work_limit = args.work_limit.unwrap_or(
-        prepared
-            .config
-            .limits()
-            .cumulative_work()
-            .min(InferenceLimits::MAX_WORK_UNITS),
-    );
-    let runtime_limit = args.runtime_limit_seconds.unwrap_or(
-        prepared
-            .config
-            .limits()
-            .max_attempt_runtime()
-            .as_secs()
-            .min(InferenceLimits::MAX_RUNTIME.as_secs()),
-    );
-    let runtime_duration = validate_inference_runtime_cap(
-        runtime_limit,
-        prepared.config.limits().max_attempt_runtime().as_secs(),
-    )?;
     let remaining = remaining_runtime(command_started, runtime_duration)?;
-    let context_limit = args
-        .context_limit
-        .unwrap_or(InferenceLimits::MAX_CONTEXT_TOKENS);
-    let limits = InferenceLimits::new(context_limit, 0, work_limit, model_memory_limit, remaining)
-        .map_err(|error| format!("inference limits: {error:?}"))?;
+    let limits = InferenceLimits::new(
+        context_limit,
+        0,
+        scoring_work_limit,
+        model_memory_limit,
+        remaining,
+    )
+    .map_err(|error| format!("inference limits: {error:?}"))?;
     let model = NativeInferenceModel::load_checkpoint(
         root,
         &prepared.identity,
@@ -1931,6 +2042,13 @@ fn score_validation(
     let result = model
         .score_next_tokens(&contexts, &expected_tokens)
         .map_err(|error| format!("native validation scoring: {error:?}"))?;
+    let total_work_bound = result
+        .inference_work_bound_units
+        .checked_add(validation_preparation_work_bound)
+        .ok_or("validation scoring work bound overflow")?;
+    if total_work_bound > work_limit {
+        return Err("validation scoring exceeds the combined CLI work limit".into());
+    }
     let mut per_template = std::collections::BTreeMap::new();
     let mut total_nll = 0.0f64;
     let mut correct = 0usize;
@@ -2023,7 +2141,9 @@ fn score_validation(
             "load_work_units": result.load_work_units,
             "tokenizer_work_limit_units": result.tokenizer_work_limit_units,
             "forward_work_units": result.forward_work_units,
-            "inference_work_bound_units": result.inference_work_bound_units,
+            "source_preparation_work_bound_units": validation_source_work_bound,
+            "tokenizer_preparation_work_bound_units": validation_tokenizer_work_bound,
+            "inference_work_bound_units": total_work_bound,
             "owned_memory_peak_bound_bytes": memory_peak_bound,
             "process_vm_hwm_bytes": result.process_vm_hwm_bytes,
             "model_load_ms": model.load_elapsed().as_secs_f64() * 1000.0,
@@ -2683,6 +2803,36 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+fn checkpoint_parameter_sha256(tensors: &[Vec<f32>]) -> String {
+    let mut digest = Sha256::new();
+    for tensor in tensors {
+        for value in tensor {
+            digest.update(value.to_bits().to_le_bytes());
+        }
+    }
+    hex(&digest.finalize())
+}
+
+fn checkpoint_moment_sha256(domain: &[u8], tensors: &[Vec<f32>]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(domain);
+    for tensor in tensors {
+        digest.update((tensor.len() as u64).to_le_bytes());
+        for value in tensor {
+            digest.update(value.to_bits().to_le_bytes());
+        }
+    }
+    hex(&digest.finalize())
+}
+
+fn checkpoint_nonzero_values(tensors: &[Vec<f32>]) -> usize {
+    tensors
+        .iter()
+        .flatten()
+        .filter(|&&value| value != 0.0)
+        .count()
+}
+
 fn is_lower_hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
@@ -2959,7 +3109,7 @@ mod tests {
                 "owned_memory_bytes":67108864,
                 "max_runtime_seconds":120,
                 "max_attempt_runtime_seconds":90,
-                "checkpoint_every_updates":4,
+                "checkpoint_every_updates":1,
                 "validation_every_updates":14
             },
             "memory":{"data_allowance_bytes":4194304},
@@ -2977,7 +3127,7 @@ mod tests {
         let mut config_bytes = serde_json::to_vec_pretty(&value).unwrap();
         config_bytes.push(b'\n');
         fs::write(&config_path, config_bytes).unwrap();
-        let prepared = prepare(&config_path).unwrap();
+        let mut prepared = prepare(&config_path).unwrap();
         fs::remove_file(&config_path).unwrap();
         assert_eq!(
             prepared.dataset_id,
@@ -2988,6 +3138,26 @@ mod tests {
             prepared.tokenizer.record().dataset_id,
             manifest["dataset_id"].as_str().unwrap()
         );
+
+        let admitted_dataset_root = prepared.dataset_root.clone();
+        prepared.dataset_root = scratch.0.join("missing-dataset-root");
+        let tiny_memory = score_validation(
+            &prepared,
+            &scratch.0.join("missing-artifacts"),
+            &ScoreValidationArgs {
+                checkpoint_sha256: "00".repeat(32),
+                tokenizer_sha256: tokenizer_sha256.clone(),
+                task_index_sha256: "00".repeat(32),
+                work_limit: Some(1_100_000_000),
+                memory_limit_bytes: Some(1),
+                runtime_limit_seconds: Some(90),
+                context_limit: Some(InferenceLimits::MAX_CONTEXT_TOKENS),
+            },
+            std::time::Instant::now(),
+        )
+        .unwrap_err();
+        assert!(tiny_memory.contains("inference memory limit"));
+        prepared.dataset_root = admitted_dataset_root;
 
         let root = scratch.0.join("artifacts");
         fs::create_dir(&root).unwrap();
@@ -3024,9 +3194,9 @@ mod tests {
             prepared.tokenizer.model(),
         )
         .unwrap();
-        let task_index_sha256 = hex(&Sha256::digest(
-            fs::read(dataset_root.join("task-index.json")).unwrap(),
-        ));
+        let task_index_bytes = fs::read(dataset_root.join("task-index.json")).unwrap();
+        let task_index: Value = serde_json::from_slice(&task_index_bytes).unwrap();
+        let task_index_sha256 = hex(&Sha256::digest(&task_index_bytes));
         let output = score_validation(
             &prepared,
             &root,
@@ -3077,6 +3247,74 @@ mod tests {
                 .unwrap()
                 <= 64 * 1024 * 1024
         );
+
+        let scored_rows = output["validation"]["per_example"].as_array().unwrap();
+        let mut validation_stream = prepared
+            .dataset
+            .fitted_batches(Split::Validation, &prepared.tokenizer, prepared.stream)
+            .unwrap();
+        let mut baseline_rows = 0usize;
+        while let Some(batch) = validation_stream.next_batch().unwrap() {
+            let task = &task_index["examples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|task| task["split"] == "validation")
+                .nth(baseline_rows)
+                .unwrap()
+                .clone();
+            let prompt_position = task["generation_prompt_prefix_bpe_tokens"]
+                .as_u64()
+                .unwrap() as usize;
+            let evaluation = model.evaluate_batch(&batch).unwrap();
+            let logits = evaluation.logits();
+            let start = prompt_position * Config::RESEARCH_CANDIDATE.vocabulary;
+            let values = &logits.data()[start..start + Config::RESEARCH_CANDIDATE.vocabulary];
+            let expected = scored_rows[baseline_rows]["expected_token_id"]
+                .as_u64()
+                .unwrap() as u32;
+            let maximum = values
+                .iter()
+                .copied()
+                .map(f64::from)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let partition = values
+                .iter()
+                .map(|value| (f64::from(*value) - maximum).exp())
+                .sum::<f64>();
+            let baseline_nll = (maximum - f64::from(values[expected as usize])) + partition.ln();
+            let mut baseline_greedy = None;
+            for (candidate, value) in values.iter().enumerate() {
+                if [
+                    SpecialToken::Bos.id(),
+                    SpecialToken::Pad.id(),
+                    SpecialToken::DocSep.id(),
+                ]
+                .contains(&(candidate as u32))
+                {
+                    continue;
+                }
+                if baseline_greedy.is_none_or(|best| *value > values[best]) {
+                    baseline_greedy = Some(candidate);
+                }
+            }
+            let baseline_greedy = baseline_greedy.unwrap() as u32;
+            assert_eq!(
+                scored_rows[baseline_rows]["predicted_token_id"], baseline_greedy,
+                "greedy prediction differs from the full-sequence baseline at row {baseline_rows}"
+            );
+            assert!(
+                (scored_rows[baseline_rows]["negative_log_likelihood"]
+                    .as_f64()
+                    .unwrap()
+                    - baseline_nll)
+                    .abs()
+                    < 1e-6,
+                "NLL differs from the full-sequence baseline at row {baseline_rows}"
+            );
+            baseline_rows += 1;
+        }
+        assert_eq!(baseline_rows, 12);
         eprintln!("TASK006_I_V4_SCORE_VALIDATION {}", output);
     }
 

@@ -733,19 +733,7 @@ impl NativeInferenceModel {
             let values = &logits.data()[start..];
             let mut rng = SplitMix64::new(0);
             let predicted = choose_token(values, DecodingStrategy::Greedy, &mut rng)?;
-            let maximum = values
-                .iter()
-                .copied()
-                .map(f64::from)
-                .fold(f64::NEG_INFINITY, f64::max);
-            let partition = values
-                .iter()
-                .map(|value| (f64::from(*value) - maximum).exp())
-                .sum::<f64>();
-            let nll = maximum + partition.ln() - f64::from(values[expected as usize]);
-            if !nll.is_finite() || nll < 0.0 {
-                return Err(InferenceError::InvalidProbabilityMass);
-            }
+            let nll = next_token_nll(values, expected)?;
             examples.push(ScoredNextToken {
                 expected_token_id: expected,
                 predicted_token_id: predicted,
@@ -933,6 +921,40 @@ fn is_forbidden_generation_token(token: u32) -> bool {
         || token == SpecialToken::DocSep.id()
 }
 
+fn next_token_nll(logits: &[f32], expected: u32) -> Result<f64, InferenceError> {
+    if logits.is_empty() {
+        return Err(InferenceError::InvalidRequest("empty_logits"));
+    }
+    let expected = usize::try_from(expected)
+        .ok()
+        .filter(|&index| index < logits.len())
+        .ok_or(InferenceError::InvalidRequest(
+            "expected_token_out_of_range",
+        ))?;
+    for (token, value) in logits.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(InferenceError::NonFiniteLogit { token });
+        }
+    }
+    let maximum = logits
+        .iter()
+        .copied()
+        .map(f64::from)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let partition = logits
+        .iter()
+        .map(|value| (f64::from(*value) - maximum).exp())
+        .sum::<f64>();
+    if !partition.is_finite() || partition <= 0.0 {
+        return Err(InferenceError::InvalidProbabilityMass);
+    }
+    let nll = (maximum - f64::from(logits[expected])) + partition.ln();
+    if !nll.is_finite() || nll < 0.0 {
+        return Err(InferenceError::InvalidProbabilityMass);
+    }
+    Ok(nll)
+}
+
 fn append_generated_token(
     generated: &mut Vec<u32>,
     token: u32,
@@ -1064,6 +1086,19 @@ mod tests {
             Duration::from_secs(30),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn next_token_nll_is_stable_under_large_common_offsets() {
+        let equal_logits = vec![1.0e20_f32; 292];
+        let expected = (292.0_f64).ln();
+        assert!((next_token_nll(&equal_logits, 7).unwrap() - expected).abs() < 1e-12);
+
+        let logits = [-2.0_f32, 0.0, 3.0, 1.0];
+        let shifted = [1022.0_f32, 1024.0, 1027.0, 1025.0];
+        let baseline = next_token_nll(&logits, 1).unwrap();
+        let offset = next_token_nll(&shifted, 1).unwrap();
+        assert!((baseline - offset).abs() < 1e-12);
     }
 
     #[test]

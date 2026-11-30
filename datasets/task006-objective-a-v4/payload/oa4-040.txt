@@ -1,1 +1,1 @@
-parity2[206] case \=even
+parity2[114] case d=even

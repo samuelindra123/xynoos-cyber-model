@@ -1,1 +1,1 @@
-parity(76) id 0=even
+parity(56) id %=even

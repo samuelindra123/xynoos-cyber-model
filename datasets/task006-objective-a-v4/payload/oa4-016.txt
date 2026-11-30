@@ -1,1 +1,1 @@
-parity2[82] case (=even
+parity2[40] case {=even

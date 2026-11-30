@@ -1,1 +1,1 @@
-parity2:10 case '=even
+parity2:36 case ]=even

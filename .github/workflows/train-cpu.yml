@@ -15,6 +15,10 @@ on:
         description: SHA-256 of the immutable configuration file
         required: true
         type: string
+      task_index_sha256:
+        description: SHA-256 of the dataset task index used by native validation scoring
+        required: true
+        type: string
       authorize_training_run:
         description: Explicitly authorize the finite run described by this configuration
         required: true
@@ -57,6 +61,7 @@ jobs:
         env:
           CONFIG_PATH: ${{ inputs.config_path }}
           CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          TASK_INDEX_SHA256: ${{ inputs.task_index_sha256 }}
           SOURCE_SHA: ${{ inputs.source_revision }}
           CONFIG_REF_SHA: ${{ github.sha }}
           CONFIG_WORKSPACE: ${{ github.workspace }}/config-revision
@@ -83,6 +88,8 @@ jobs:
               raise SystemExit("source_revision must be a lowercase 40-character commit SHA")
           if not re.fullmatch(r"[0-9a-f]{64}", os.environ["CONFIG_SHA256"]):
               raise SystemExit("config_sha256 must be a lowercase SHA-256 value")
+          if not re.fullmatch(r"[0-9a-f]{64}", os.environ["TASK_INDEX_SHA256"]):
+              raise SystemExit("task_index_sha256 must be a lowercase SHA-256 value")
           current = config_workspace
           for part in relative.parts:
               if part in ("", "."):
@@ -130,6 +137,7 @@ jobs:
               raise SystemExit("unsupported standard source kind")
 
           base = config_path.parent
+          resolved_paths = {}
           for key in ("dataset_root", "tokenizer_artifact", "tokenizer_fit_record"):
               value = Path(config[key])
               if value.is_absolute() or ".." in value.parts:
@@ -137,6 +145,20 @@ jobs:
               resolved = (base / value).resolve(strict=True)
               if base not in resolved.parents:
                   raise SystemExit(f"{key} escapes the configuration directory")
+              resolved_paths[key] = resolved
+
+          task_index_path = resolved_paths["dataset_root"] / "task-index.json"
+          if task_index_path.is_symlink() or not task_index_path.is_file() or task_index_path.stat().st_size > 65536:
+              raise SystemExit("task-index must be a regular file no larger than 64 KiB")
+          task_index_bytes = task_index_path.read_bytes()
+          if hashlib.sha256(task_index_bytes).hexdigest() != os.environ["TASK_INDEX_SHA256"]:
+              raise SystemExit("task-index bytes do not match the externally supplied digest")
+          task_index = json.loads(task_index_bytes)
+          manifest_path = resolved_paths["dataset_root"] / "manifest.json"
+          if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size > 65536:
+              raise SystemExit("dataset manifest must be a regular file no larger than 64 KiB")
+          if task_index.get("dataset_id") != config.get("dataset_id") or task_index.get("dataset_manifest_sha256") != hashlib.sha256(manifest_path.read_bytes()).hexdigest() or task_index.get("tokenizer_artifact_sha256") != config.get("tokenizer_sha256"):
+              raise SystemExit("task-index dataset, manifest, or tokenizer binding differs from the immutable configuration")
 
           limits = config["limits"]
           schedule = config["schedule"]
@@ -174,6 +196,7 @@ jobs:
           with env_file.open("a", encoding="utf-8") as output:
               output.write(f"CONFIG_ABS={config_path}\n")
               output.write(f"SOURCE_ABS={source_workspace}\n")
+              output.write(f"TASK_INDEX_SHA={os.environ['TASK_INDEX_SHA256']}\n")
           print(f"Validated config for {config['experiment_id']} at source {config['source_revision']}")
           print(f"Configuration revision: {config_head}; SHA-256: {os.environ['CONFIG_SHA256']}")
           print(f"Training dispatch authorized: {os.environ['RUN_AUTHORIZED']}")
@@ -220,12 +243,15 @@ jobs:
           TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
           EXECUTION_OUTCOME: ${{ steps.execute.outcome }}
           RUN_ID: ${{ github.run_id }}
+          TASK_INDEX_SHA: ${{ inputs.task_index_sha256 }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import hashlib
           import json
+          import math
           import os
+          import re
           import subprocess
           from pathlib import Path
 
@@ -236,7 +262,10 @@ jobs:
           handoff = root / "handoff.json"
           metrics = root / "metrics.jsonl"
           process_error = root / "process.stderr"
+          validation_score = root / "validation-scoring.json"
           required_missing = []
+          inspection_data = None
+          final = {}
           for path, limit in ((checkpoint, 16 * 1024 * 1024), (report, 64 * 1024), (failure_report, 64 * 1024), (handoff, 64 * 1024), (metrics, 2 * 1024 * 1024), (process_error, 64 * 1024)):
               if path.exists() and (not path.is_file() or path.is_symlink() or path.stat().st_size > limit):
                   raise SystemExit(f"invalid or oversized runtime artifact: {path.name}")
@@ -255,6 +284,7 @@ jobs:
                   parsed = json.loads(result.stdout)
                   if parsed.get("experiment_id") != experiment_id:
                       raise SystemExit("checkpoint identity does not match the immutable experiment")
+                  inspection_data = parsed
                   inspection.write_text(json.dumps(parsed, sort_keys=True) + "\n", encoding="utf-8")
               else:
                   required_missing.append("valid-checkpoint-inspection")
@@ -269,6 +299,54 @@ jobs:
               final = json.loads(report.read_text(encoding="utf-8"))
               if final.get("model_id") != "xynoos-cyber-0.1" or final.get("experiment_id") != experiment_id or not final.get("counters"):
                   raise SystemExit("invalid final report")
+          if os.environ.get("EXECUTION_OUTCOME") == "success":
+              expected_updates = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))["schedule"]["total_updates"]
+              if final.get("stop_reason") != "schedule_complete" or final["counters"].get("completed_updates") != expected_updates:
+                  required_missing.append("complete-schedule-final-report")
+              update_norm = final.get("last_parameter_update_norm")
+              if not isinstance(update_norm, (int, float)) or not math.isfinite(update_norm) or update_norm <= 0:
+                  required_missing.append("nonzero-final-parameter-update")
+              if inspection_data is None:
+                  required_missing.append("checkpoint-inspection")
+              else:
+                  if inspection_data.get("optimizer_step") != expected_updates or inspection_data.get("counters", {}).get("completed_updates") != expected_updates:
+                      required_missing.append("final-optimizer-step")
+                  for key in ("parameter_sha256", "first_moments_sha256", "second_moments_sha256"):
+                      if not isinstance(inspection_data.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", inspection_data[key]):
+                          required_missing.append("checkpoint-" + key)
+                  if inspection_data.get("first_moment_nonzero_values", 0) <= 0 or inspection_data.get("second_moment_nonzero_values", 0) <= 0:
+                      required_missing.append("changed-adamw-moments")
+                  scored = subprocess.run(
+                      [
+                          os.environ["TRAIN_BIN"], "score-validation",
+                          "--config", os.environ["CONFIG_ABS"],
+                          "--artifact-root", str(root),
+                          "--checkpoint-sha256", inspection_data["integrity_payload_sha256"],
+                          "--tokenizer-sha256", json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))["tokenizer_sha256"],
+                          "--task-index-sha256", os.environ["TASK_INDEX_SHA"],
+                          "--work-limit", "1100000000",
+                          "--memory-limit-bytes", str(64 * 1024 * 1024),
+                          "--runtime-limit-seconds", "90",
+                          "--context-limit", "48",
+                      ],
+                      check=False, capture_output=True, text=True, timeout=120,
+                  )
+                  if scored.returncode == 0:
+                      score_json = json.loads(scored.stdout)
+                      validation_score.write_text(json.dumps(score_json, sort_keys=True) + "\n", encoding="utf-8")
+                      score_nll = score_json.get("validation", {}).get("mean_completion_token_nll")
+                      score_accuracy = score_json.get("validation", {}).get("exact_class_token_accuracy")
+                      score_rows = score_json.get("validation", {}).get("per_example")
+                      if score_json.get("status") != "scored" or score_json.get("model", {}).get("checkpoint_optimizer_step") != expected_updates:
+                          required_missing.append("final-validation-score-identity")
+                      if score_json.get("checkpoint", {}).get("sha256") != inspection_data.get("integrity_payload_sha256") or score_json.get("model", {}).get("parameter_sha256") != inspection_data.get("parameter_sha256"):
+                          required_missing.append("final-validation-checkpoint-identity")
+                      if score_json.get("dataset", {}).get("task_index_sha256") != os.environ["TASK_INDEX_SHA"] or not isinstance(score_rows, list) or len(score_rows) != 12:
+                          required_missing.append("complete-bound-validation-score")
+                      if not isinstance(score_nll, (int, float)) or not math.isfinite(score_nll) or not isinstance(score_accuracy, (int, float)) or not math.isfinite(score_accuracy):
+                          required_missing.append("finite-final-validation-metrics")
+                  else:
+                      required_missing.append("native-final-validation-scoring")
           if failure_report.exists():
               failed = json.loads(failure_report.read_text(encoding="utf-8"))
               if failed.get("status") != "failed" or failed.get("experiment_id") != experiment_id:
@@ -288,13 +366,15 @@ jobs:
               "metrics_sha256": hashlib.sha256(metrics.read_bytes()).hexdigest() if metrics.exists() else None,
               "final_report_bytes": report.stat().st_size if report.exists() else None,
               "final_report_sha256": hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else None,
+              "validation_scoring_bytes": validation_score.stat().st_size if validation_score.exists() else None,
+              "validation_scoring_sha256": hashlib.sha256(validation_score.read_bytes()).hexdigest() if validation_score.exists() else None,
               "failure_report_sha256": hashlib.sha256(failure_report.read_bytes()).hexdigest() if failure_report.exists() else None,
               "handoff_sha256": hashlib.sha256(handoff.read_bytes()).hexdigest() if handoff.exists() else None,
               "missing_required_success_artifacts": required_missing,
               "model_weights_retained_as_upload": False,
           }
           (root / "artifact-integrity.json").write_text(json.dumps(integrity, sort_keys=True) + "\n", encoding="utf-8")
-          upload = [path for path in (report, failure_report, metrics, handoff, inspection, root / "artifact-integrity.json", process_error) if path.exists()]
+          upload = [path for path in (report, failure_report, metrics, handoff, inspection, validation_score, root / "artifact-integrity.json", process_error) if path.exists()]
           if sum(path.stat().st_size for path in upload) > 2 * 1024 * 1024:
               raise SystemExit("uploadable logs and reports exceed the 2 MiB artifact cap")
           if os.environ.get("EXECUTION_OUTCOME") == "success" and required_missing:
@@ -312,6 +392,7 @@ jobs:
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/metrics.jsonl
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/handoff.json
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/checkpoint-inspection.json
+            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/validation-scoring.json
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/artifact-integrity.json
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/process.stderr
           if-no-files-found: warn

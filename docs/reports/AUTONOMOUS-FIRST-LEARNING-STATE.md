@@ -1,44 +1,39 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** close the Objective A v4 baseline review, complete I2 workload analysis and continue I3 persistence / I4 provider readiness. TASK 007 native inference is implemented as a candidate; no trained model exists.
+**Current milestone:** Objective A v4 independent-review remediation. Review at clean head `904d02cc41d235f789f0868beba65764665d9c50` returned **HOLD** with reproducible scientific-shortcut, recovery-budget, workflow-evidence, scorer-stability, source-admission, and validation-oracle findings. Narrow fixes are in the working tree; exact-source tests and a fresh review remain pending.
 
-**Current branch:** `feat/task-006-i-objective-a-v4-pilot`
+**Active branch:** `feat/task-006-i-objective-a-v4-pilot`
 
-**Latest pushed head:** `80d6575314ec60b7f61dbbe9628ffd0a48840da8`; baseline metric implementation source `eb102809cc7f6fe9198e5ec2efce883ee5b2f38b`. Exact-head Foundation CI is [46298289457](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46298289457), pending at last check.
+**Last committed source revision:** `904d02cc41d235f789f0868beba65764665d9c50`
 
-**TASK 007 parent candidate:** `213cb13280a788b15e79e0655cc3e7fbdc5ab9a4`.
+**Uncommitted remediation:** dataset v3 selection/audit; scorer arithmetic, resource admission, strata and boundary checks; final workflow scoring and moment inspection; protocol/state corrections.
 
-**Objective A v4 original candidate:** `946289e` (not eligible after independent review findings).
+**Base:** TASK 007 candidate `213cb13280a788b15e79e0655cc3e7fbdc5ab9a4`
+**Draft PR:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34)
 
-**Objective A v4 remediation commit:** `68ccd453fd15474f0e772eadb8e8ed2ff117e8d8`.
+## Review findings to close
 
-**Objective A v4 baseline and CLI fixture commit:** `c15bf6bf5eaa78f0ca5802ddd03abb736ea77e08`; native-greedy parity and stream-position assertions: `eb102809cc7f6fe9198e5ec2efce883ee5b2f38b`.
+- First-decimal-digit parity scored 9/12 on v2 validation and can beat the frozen class-completion NLL threshold; v3 independently enforces a maximum of 8/12 for this shortcut while preserving the task and held-out templates.
+- Checkpoint cadence 4 permits a replay/budget envelope above the proposed run cap. Candidate cadence is now 1; recomputed one-recovery journal demand is 5,847,062,956 beneath 5.9B, with 52,937,044 margin. Runtime replay is not guaranteed: a retained 90-second attempt reservation leaves at most 30 seconds under the 120-second cumulative limit.
+- Hosted execution did not score validation before cleanup or retain its result. The workflow now requires task-index SHA binding and runs native `score-validation` before cleanup, uploading metrics/inspection JSON only.
+- NLL used cancellation-prone arithmetic. It now subtracts the expected logit before adding log-partition and has large-offset fixtures pending execution.
+- Scorer memory/work caps were checked after source work; it now preflights them and accounts for bounded per-row CLI tokenization. It also checks the exact template × length × class product and the payload-to-completion token boundary.
+- The scorer integration control previously checked only finite values. It now compares all 12 completion NLLs and greedy token IDs with the padded full-sequence native reference.
 
-**Draft PRs:** [#34 Objective A v4 pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), based on [#33 TASK 007 native inference](https://github.com/samuelindra123/xynoos-cyber-model/pull/33), stacked on TASK 006-H3; [#32 TASK 006-H3 journal runtime recovery](https://github.com/samuelindra123/xynoos-cyber-model/pull/32). None is merged.
+## Verified milestones
 
-**TASK 007 CI:** exact-head Foundation run [46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348) passed at `ca77170b6ae02bcea48d26dace558ac07b9a881e`. The later report/state-only commit `213cb13` passed exact-head run [46289814311](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46289814311).
+- **TASK 006-H2:** independent initial-checkpoint and process-recovery acceptance passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`; report `TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md`; exact-head CI [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477). Prepublication interruption fails closed and requires owner-directed abandonment.
+- **TASK 006-H3:** journal runtime-overrun defect was reproduced and narrowly fixed; separate review and exact-head CI passed at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`, run [46279202542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46279202542). PR #32 remains a draft dependency.
+- **TASK 007-A–D candidate:** native checkpoint loading, forward-only Transformer execution, greedy and seeded sampling, bounded generation CLI, and synthetic step-zero software controls are implemented. Separate source review passed at its earlier candidate revision; exact-head Foundation CI passed at `ca77170b6ae02bcea48d26dace558ac07b9a881e`, run [46288732348](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46288732348). No trained artifact exists.
+- **Objective A v4 v3 dataset:** 40/12/12 split; 12 validation rows contain one example per held-out template × decimal-length × class stratum. Independent audit bounds a length-only classifier at 6/12 and first-decimal-digit-parity-only accuracy at 8/12. Dataset ID `2c833b0cd69b40cfce27aa6843da3d378ac37bb1c8a90bacde761c3fc1a8c22c`; manifest SHA `f9fdae32396173da88070696643d464a20e45a95337d9f4e1aa280c99c2ef103`; task-index SHA `cd903273ddb7263e15f351b81ec2585efdf8a0bd4de19b5269a02bfb8b4d690f`.
 
-## Completed evidence
+No optimizer update, test-payload read, training dispatch, PR merge, main modification, Colab allocation, paid compute, private transfer, or model release occurred.
 
-- **TASK 006-H2:** independent initial-checkpoint and process-recovery acceptance passed at `58cfa47498adffdfb2b0991982d043e3c56e2338`; report `TASK-006-H2-INDEPENDENT-CHECKPOINT-ACCEPTANCE.md`; exact-head CI [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477).
-- **TASK 006-H3:** journal runtime-overrun defect was reproduced and narrowly fixed; separate review and exact-head CI passed at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`, run [46279202542](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46279202542). PR #32 is still a draft.
-- **TASK 007-A–D candidate:** native checkpoint loading, forward-only execution, greedy and sampled autoregressive generation, bounded CLI and zero-update synthetic process control are implemented. Separate read-only review passed code revision `9b11e64d014cb287710de4a302c6b2890155298d`; later inference fixes are included in the CI-passing `ca77170` head. Report `TASK-007-NATIVE-INFERENCE-QUALIFICATION.md` explicitly describes random synthetic weights, not a trained model.
-- The local synthetic inference process measured 10,977,899 checkpoint bytes, 208,124,563 work units, 41,994,215 bytes of reported inference memory, 20,140,032-byte process VM high-water sample and 1.926 generated tokens/second for one three-token run. These are bounded local software-control results, not a provider or trained-model performance claim.
-- **I1 v3 review:** separate read-only review found a semantic progression collision across splits (`start 34` and `start 2` produce the same modulo-16 task for a shared step), ambiguous rule wording, prefix family imbalance, test-template parity shortcuts and an already observed public test. The historical v3 artifacts are unchanged and are not admitted as the first rule-learning pilot.
-- **Objective A v4 review and remediation:** read-only review of PR #34's original `a3638ba` found that the CLI dropped short v4 rows at `T=32`, validation prompt syntax differed from training, validation tag categories predicted labels, early stream prefixes omitted templates, and audit guards missed malformed split/type/duplicate-index cases. The ineligible head was corrected by `68ccd453fd15474f0e772eadb8e8ed2ff117e8d8`; dataset/stream review at `04473a0` passed those corrections. At `80d6575`, the baseline code passed independent review: native greedy filtering/ties match inference and prompt/target positions match the production stream. The protocol did not pass. The reviewer reproduced a validation shortcut: predict even for one- or two-digit integers and odd for three-digit integers to get `9/12` (4/6 and 5/6 by held-out template). A sufficiently confident length predictor also passes the class-NLL threshold, so the acceptance rule did not establish parity-rule learning. The reviewer also found the exact 10% NLL cutoff should be `5.190031386`, the final class scorer is not yet implemented, validation adds a 13th `32`-unit reader lookahead, and the resume work estimate omitted model reinitialization and a new final-checkpoint reservation. Preserve this as failure evidence for the v4 data/protocol remediation. No test payload or optimizer was used.
-- **I2 protocol/work estimate:** the prior candidate protocol is withdrawn pending correction. Do not use its success criteria or work total. No actual-pilot optimizer updates or three provider repetitions were run; runtime and memory qualification remain open.
-- PR #34 Foundation run [46292964198](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46292964198) failed its privacy allowlist before the fix in `68ccd45`; [46295037388](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46295037388) found the stale CLI `Tail::Drop` fixture before the fix in `c15bf6`; exact-head run [46296353771](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46296353771) passed all 207 checks in debug and release at `e4f5458`. The newer baseline parity assertions are not yet included in hosted CI.
-- No owner acceptance, main modification, PR merge, first-experiment optimizer update, training workflow dispatch, Colab runtime, private artifact transfer or model release occurred.
+## Current gates and next action
 
-## Remaining gates and dependencies
-
-- **I1 v4:** baseline implementation at `80d6575` passed independent review, but a validation digit-length shortcut blocks the rule-learning protocol. Rebalance and independently re-audit; human data-quality review remains outstanding.
-- **I2 workload:** the earlier 16-update estimate omitted 32 reader-lookahead units, resume reinitialization, and a resume final-checkpoint charge. Recalculate after data/scorer changes. Exact-provider runtime, memory, RSS, I/O, and three repetitions remain unqualified. Do not disguise actual-data optimizer runs as software tests or increase the 8B ceiling.
-- **I3 persistence:** local process recovery is verified. No authorized private off-host destination or private-storage connector is available; transfer interruption, remote digest, restore, and cleanup remain unverified. Public Actions artifacts are not private model storage.
-- **I4 provider:** `.github/workflows/train-cpu.yml` is absent from the current default branch (`origin/main`) and therefore is not dispatchable through normal `workflow_dispatch` yet. Its candidate branch copy has a self-referential config/source revision check. Prepare a non-self-referential source SHA plus externally supplied, checked configuration digest; do not claim dispatch readiness or run it before default-branch integration and owner acceptance. Colab CLI was inspected read-only; no runtime was provisioned.
-- **Engine acceptance:** TASK 006 implementation branches and PRs remain candidates. Main remains `32eca2b900c4f7a88294f7a24a5dfae0604ae798`; no owner acceptance or merge authorization exists.
-- **Training:** no immutable accepted experiment bundle or run-specific dispatch authorization exists. Do not execute optimizer updates or dispatch training until all gates and explicit authorization are present.
-
-## Next executable action
-
-Preserve the review finding, rebalance operand-width quotas per validation template and answer, independently audit obvious shortcuts, implement checkpoint-bound native completion scoring, and recalculate work/recovery. Keep exact-head CI and reviewer evidence current; continue provider and persistence preparation without pilot optimizer updates.
+- Local format, Python dataset/audit checks, and repository privacy checks pass on the remediation working tree. A targeted scorer test compiled but its runtime correctly rejected the dirty checkout; source-attestation tests require a clean commit.
+- Commit the scoped remediation, then run exact-source NLL, stream-baseline, scorer-parity, clippy, and Foundation checks. Fix concrete failures before updating PR #34 and requesting independent review of the new exact head.
+- Recompute the v3 unchanged-weight baseline and freeze its corresponding threshold before making an immutable experiment configuration. Do not reuse v2 baseline values.
+- Reconcile baseline/scorer work against the 8B program ceiling. The analytical worst-case using current proposed allowances is 8,140,236,560, so resource admission is pending.
+- No private checkpoint destination is authorized. Workflow remains candidate-only and absent from `origin/main`; no training dispatch is eligible.
+- Continue TASK 007 inference verification, persistence preparation, and engine acceptance packaging while owner-controlled gates remain pending.

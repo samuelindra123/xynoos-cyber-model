@@ -1,1 +1,1 @@
-parity2[57] case l=odd
+parity2[37] case s=odd

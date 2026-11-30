@@ -1,1 +1,1 @@
-parity2:109 case s=odd
+parity2:131 case $=odd

@@ -1,1 +1,1 @@
-parity2:89 case t=odd
+parity2:83 case e=odd

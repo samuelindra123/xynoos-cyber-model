@@ -1,1 +1,1 @@
-parity(2) id o=even
+parity(6) id c=even

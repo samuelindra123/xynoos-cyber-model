@@ -1,1 +1,1 @@
-parity2(247) case %=odd
+parity2(231) case *=odd

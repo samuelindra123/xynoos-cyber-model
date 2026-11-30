@@ -1,1 +1,1 @@
-parity2(100) case *=even
+parity2(252) case ,=even

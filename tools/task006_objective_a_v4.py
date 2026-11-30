@@ -9,7 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "datasets/task006-objective-a-v4"
-SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
+SPLIT_SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
+SELECTION_SEED = "task006-objective-a-v4-leading-digit-parity-balanced-select-252900"
 FAMILIES = ("parity",)
 SPLITS = ("train", "validation", "test")
 COUNTS = {"train": 40, "validation": 12, "test": 12}
@@ -82,15 +83,15 @@ def input_group_id(family, inputs):
 
 def candidate_rank(group_id):
     return hashlib.sha256(
-        b"XYNOOS-TASK-STRATIFIED-SELECT-V1\0"
-        + SEED.encode("ascii")
+        b"XYNOOS-TASK-STRATIFIED-SELECT-V2\0"
+        + SELECTION_SEED.encode("ascii")
         + b"\0"
         + bytes.fromhex(group_id)
     ).digest()
 
 
 def candidate_split(group_id):
-    digest = hashlib.sha256(f"1\0{SEED}\0{group_id}".encode("ascii")).digest()
+    digest = hashlib.sha256(f"1\0{SPLIT_SEED}\0{group_id}".encode("ascii")).digest()
     prefix = int.from_bytes(digest[:8], "big")
     if prefix * 100 < 80 * 2**64:
         return "train"
@@ -127,6 +128,35 @@ def select_examples():
                 (candidate_rank(group_id), group_id, inputs)
             )
 
+        validation_leading_digit_parity = {}
+        for digit_length in (2, 3):
+            by_leading_parity = {
+                parity: {
+                    target: [
+                        candidate
+                        for candidate in strata.get((digit_length, target, "validation"), [])
+                        if int(str(candidate[2]["integer"])[0]) % 2 == parity
+                    ]
+                    for target in ("even", "odd")
+                }
+                for parity in (0, 1)
+            }
+            selected_parity = max(
+                (0, 1),
+                key=lambda parity: (
+                    min(len(by_leading_parity[parity][target]) for target in ("even", "odd")),
+                    -parity,
+                ),
+            )
+            if min(
+                len(by_leading_parity[selected_parity][target])
+                for target in ("even", "odd")
+            ) < len(TEMPLATE_SPLITS["validation"]):
+                raise ValueError(
+                    f"insufficient validation examples balanced by leading-digit parity for {digit_length}-digit inputs"
+                )
+            validation_leading_digit_parity[digit_length] = selected_parity
+
         rows_by_template = {
             (split, template_index): {"even": [], "odd": []}
             for split in SPLITS
@@ -136,6 +166,13 @@ def select_examples():
             for target in ("even", "odd"):
                 for split in SPLITS:
                     ranked = sorted(strata.get((digit_length, target, split), []))
+                    if split == "validation" and digit_length in validation_leading_digit_parity:
+                        selected_parity = validation_leading_digit_parity[digit_length]
+                        ranked = [
+                            candidate
+                            for candidate in ranked
+                            if int(str(candidate[2]["integer"])[0]) % 2 == selected_parity
+                        ]
                     cursor = 0
                     for template_index in TEMPLATE_SPLITS[split]:
                         quota = TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
@@ -294,7 +331,7 @@ def build():
                 "schema_version": 1,
                 "document_id": document_id,
                 "source_id": source_id,
-                "source_revision": "2",
+                "source_revision": "3",
                 "payload_path": payload_path,
                 "content_sha256": sha(payload),
                 "byte_length": len(payload),
@@ -330,7 +367,7 @@ def build():
             "schema_version": 1,
             "source_id": source_id,
             "source_reference": "project-authored-objective-a-v4",
-            "source_revision": "2",
+            "source_revision": "3",
             "acquired_utc_date": "2026-11-30",
             "source_sha256": sha(b"".join(payloads[path] for path in sorted(payloads))),
             "license_id": "Apache-2.0",
@@ -358,11 +395,11 @@ def build():
     manifest = {
         "schema_version": 1,
         "dataset_id": identity,
-        "dataset_version": "2",
+        "dataset_version": "3",
         "tokenizer_id": "unassigned",
         "split_algorithm": "sha256-group",
         "split_version": 1,
-        "split_seed": SEED,
+        "split_seed": SPLIT_SEED,
         "group_key_policy": "task-input-sha256",
         "record_count": len(documents),
         "sources_sha256": sha(source_bytes),

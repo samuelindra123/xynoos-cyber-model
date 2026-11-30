@@ -1,1 +1,1 @@
-parity2 n=62 case `=even
+parity2 n=28 case x=even

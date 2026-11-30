@@ -1,1 +1,1 @@
-parity2 n=0 case d=even
+parity2 n=8 case [=even

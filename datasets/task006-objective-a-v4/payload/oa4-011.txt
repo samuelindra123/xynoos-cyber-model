@@ -1,1 +1,1 @@
-parity2 18 case 7=even
+parity2 18 case 3=even

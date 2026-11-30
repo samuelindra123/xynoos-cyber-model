@@ -20,6 +20,7 @@ TEMPLATE_SPLITS = {
     "test": {6, 7},
 }
 SPLIT_SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
+SELECTION_SEED = "task006-objective-a-v4-leading-digit-parity-balanced-select-252900"
 TAG_POOLS = {
     "letter": tuple(string.ascii_lowercase),
     "digit": tuple(string.digits),
@@ -117,25 +118,53 @@ def expected_stratified_assignments():
         else:
             split = "test"
         rank = hashlib.sha256(
-            b"XYNOOS-TASK-STRATIFIED-SELECT-V1\0"
-            + SPLIT_SEED.encode("ascii")
+                b"XYNOOS-TASK-STRATIFIED-SELECT-V2\0"
+                + SELECTION_SEED.encode("ascii")
             + b"\0"
             + bytes.fromhex(group_id)
         ).digest()
-        strata.setdefault((digit_length, target, split), []).append((rank, group_id))
+        strata.setdefault((digit_length, target, split), []).append((rank, group_id, number))
+
+    validation_leading_digit_parity = {}
+    for digit_length in (2, 3):
+        counts = {
+            parity: {
+                target: sum(
+                    1
+                    for _, _, number in strata.get((digit_length, target, "validation"), [])
+                    if int(str(number)[0]) % 2 == parity
+                )
+                for target in ("even", "odd")
+            }
+            for parity in (0, 1)
+        }
+        selected_parity = max(
+            (0, 1),
+            key=lambda parity: (min(counts[parity].values()), -parity),
+        )
+        if min(counts[selected_parity].values()) < len(TEMPLATE_SPLITS["validation"]):
+            raise ValueError("validation lacks a leading-digit-parity balanced stratum")
+        validation_leading_digit_parity[digit_length] = selected_parity
 
     expected = {}
     for digit_length in (1, 2, 3):
         for target in ("even", "odd"):
             for split in SPLITS:
                 ranked = sorted(strata.get((digit_length, target, split), []))
+                if split == "validation" and digit_length in validation_leading_digit_parity:
+                    selected_parity = validation_leading_digit_parity[digit_length]
+                    ranked = [
+                        candidate
+                        for candidate in ranked
+                        if int(str(candidate[2])[0]) % 2 == selected_parity
+                    ]
                 cursor = 0
                 for template_index in sorted(TEMPLATE_SPLITS[split]):
                     count = TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
                     chosen = ranked[cursor : cursor + count]
                     if len(chosen) != count:
                         raise ValueError("stratified split quotas exceed a deterministic split")
-                    for _, group_id in chosen:
+                    for _, group_id, _ in chosen:
                         expected[group_id] = (split, template_index)
                     cursor += count
     return expected
@@ -327,6 +356,8 @@ def build():
         raise ValueError("v4 must preserve the native SHA-256 group split validator")
     if manifest["split_seed"] != SPLIT_SEED:
         raise ValueError("v4 must use its separately versioned split seed")
+    if manifest.get("dataset_version") != "3":
+        raise ValueError("v4 leading-digit-balance revision must use dataset version 3")
     source_bytes = (DATASET / "sources.jsonl").read_bytes()
     document_bytes = (DATASET / "documents.jsonl").read_bytes()
     source_lines = source_bytes.splitlines(keepends=True)
@@ -688,6 +719,20 @@ def build():
     )
     if validation_length_only_accuracy != 6:
         raise ValueError("validation admits a decimal-length-only classifier above balanced chance")
+    validation_first_digit_parity = Counter(
+        (int(str(task["inputs"]["integer"])[0]) % 2, task["target"])
+        for task in examples
+        if task["split"] == "validation"
+    )
+    validation_first_digit_parity_accuracy = sum(
+        max(
+            validation_first_digit_parity[(leading_parity, "even")],
+            validation_first_digit_parity[(leading_parity, "odd")],
+        )
+        for leading_parity in (0, 1)
+    )
+    if validation_first_digit_parity_accuracy > 8:
+        raise ValueError("validation admits a first-decimal-digit-parity shortcut above 8/12")
 
     category_counts = Counter(
         (
@@ -888,6 +933,14 @@ def build():
             for split in SPLITS
         },
         "validation_length_only_classifier_max_accuracy": validation_length_only_accuracy,
+        "validation_first_decimal_digit_parity_classifier_max_accuracy": validation_first_digit_parity_accuracy,
+        "validation_first_decimal_digit_parity_counts": {
+            str(parity): {
+                target: validation_first_digit_parity[(parity, target)]
+                for target in ("even", "odd")
+            }
+            for parity in (0, 1)
+        },
         "tag_categories_by_template_and_class": {
             split: {
                 str(template_index): {

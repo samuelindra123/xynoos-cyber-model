@@ -1,1 +1,1 @@
-parity2 97 case z=odd
+parity2 57 case l=odd

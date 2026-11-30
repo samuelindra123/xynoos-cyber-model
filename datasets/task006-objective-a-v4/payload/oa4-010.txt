@@ -1,1 +1,1 @@
-parity2:32 case 3=even
+parity2:90 case 6=even

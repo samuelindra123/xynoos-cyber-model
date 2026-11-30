@@ -1,1 +1,1 @@
-parity2:15 case 5=odd
+parity2:79 case 5=odd

@@ -1,1 +1,1 @@
-P=parity2(28) case q=even
+P=parity2(62) case "=even

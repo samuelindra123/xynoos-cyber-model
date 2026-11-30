@@ -1,1 +1,1 @@
-parity2[80] case i=even
+parity2[38] case v=even

@@ -1,1 +1,1 @@
-parity2 24 case j=even
+parity2 12 case w=even
