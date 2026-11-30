@@ -1,9 +1,9 @@
 # Autonomous First Learning Program State
 
-**Current milestone:** TASK 006-I pilot admission; runtime/corpus/threshold review passed, exact-head CI and remaining resource/persistence/provider gates are being completed.
+**Current milestone:** TASK 006-I3 private-artifact recovery preparation; local synthetic package-integrity controls are implemented, while provider transfer and pilot dispatch remain authorization-gated.
 
-**Implementation branch:** `feat/task-006-i-objective-a-v4-pilot`
-**Latest candidate head:** `2d6fcf0cd26de0c54dc7fcdb18ffe53b23e76844` (pushed)
+**Implementation branch:** `feat/task-006-i3-checkpoint-transfer-prep`
+**Latest TASK 006-I candidate head:** `d6588a692085d347ad3534547022e760dff91556` (pushed)
 **Latest independent review:** source/data/threshold PASS at `2d6fcf0cd26de0c54dc7fcdb18ffe53b23e76844`; pilot admission remains held.
 **Draft PR:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), based on `feat/task-007-native-inference`.
 
@@ -20,16 +20,17 @@
 - Native tokenizer SHA-256: `b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73`; fit-record SHA-256: `c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f`.
 - The revised corpus has 268 train, 195 validation, and 105 public-test supervised targets. The first 14 training rows still contain 7/7 labels and 95 targets.
 - The previous seed-107 baseline and its numeric NLL threshold are retired because the corpus and tokenizer changed. Exact-head Foundation CI [46357502301](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46357502301) passed 214 checks in debug and release at `8a73ad0`. It reproduced seed-107 completion NLL `5.743580482139373`, greedy `0/12`, full-sequence CE `5.754247577373798` over 195 supervised targets, and forward work `802,405,944` in both profiles. Initialization adds `20,118,280`, for a baseline allowance of `822,524,224`; the predeclared 90% NLL gate is `5.169222433925436`.
-- The same CI measured the zero-update checkpoint scorer at `509,742,597` bounded work units and `42,538,860` owned-memory bytes, with a `10,977,899`-byte checkpoint. Debug/release `VmHWM` was `53,411,840` / `51,945,472` bytes, CLI elapsed time was `3,098.14` / `527.90` ms, and load time was `493.77` / `27.76` ms. Full training runtime remains unqualified because experiment optimizer updates are not authorized. The latest audit fixture SHA-256 is `c72729e9e4cfd49ec33d3891c57a45f702ad10d4729636a7ae7e05e5b39b3742`; exact-head Foundation CI run [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) is in progress at `2d6fcf0`.
+- The same CI measured the zero-update checkpoint scorer at `509,742,597` bounded work units and `42,538,860` owned-memory bytes, with a `10,977,899`-byte checkpoint. Debug/release `VmHWM` was `53,411,840` / `51,945,472` bytes, CLI elapsed time was `3,098.14` / `527.90` ms, and load time was `493.77` / `27.76` ms. Full training runtime remains unqualified because experiment optimizer updates are not authorized. The latest audit fixture SHA-256 is `c72729e9e4cfd49ec33d3891c57a45f702ad10d4729636a7ae7e05e5b39b3742`; exact-head Foundation CI run [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed at `2d6fcf0`. CI [46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894) passed at docs-only state head `d6588a6`.
 
 ## Authorization and remaining gates
 
 - Authorized: implementation on this branch, deterministic software controls, project-authored synthetic data, commits, pushes, PR updates, and ordinary Foundation CI.
 - Not authorized: merging, main changes, Objective A v4 optimizer updates or dispatch, private artifact transfer, Colab provisioning, paid compute, or release.
 - TASK 006-I pilot admission remains pending exact-head CI/review for the newly frozen threshold and stronger audit metrics, plus full workload timing qualification. Private recovery authorization, owner acceptance, and an immutable run-specific training bundle also remain pending. The candidate `train-cpu.yml` workflow is not present on the default branch and is not yet dispatchable there.
+- TASK 006-I3 adds a standard-library local package inventory tool and synthetic-only tests. It binds source/config/dataset/tokenizer identities and a SHA-256 file inventory, enforces owner-only files and directories, and rejects transient process state. It does not transfer files or prove checkpoint compatibility. Exact-head CI and independent review are pending for this I3 branch.
 
 ## Next executable actions
 
-1. Read exact-head Foundation CI at `2d6fcf0`, confirm debug/release parity and the 214-check gate, and keep PR #34 in draft.
-2. Prepare deterministic private-artifact inventory/verification scripts and test them with synthetic local controls; do not transfer real artifacts without an approved destination.
-3. Continue engine consolidation, persistence/provider preparation, and eligible inference work. Keep all experiment updates and private transfers behind their explicit authorization gates.
+1. Complete synthetic I3 controls, get exact-head Foundation CI and independent review, and keep all PRs in draft.
+2. Continue provider readiness and engine consolidation; do not transfer any artifact without an approved private destination.
+3. Continue native inference verification and prepare the immutable training authorization bundle. No actual experiment optimizer update is authorized.

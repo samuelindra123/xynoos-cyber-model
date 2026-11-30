@@ -1,10 +1,10 @@
 # TASK 006-D2 — Private Checkpoint Persistence and Recovery
 
-**Status: prepared; private off-host persistence is not yet verified.** This
-milestone hardens the local artifact boundary and specifies a recoverable
-package and transfer protocol. No model weights were uploaded, no external
-storage was provisioned, and no provider credential or account setting was
-changed.
+**Status: local recovery controls prepared; private off-host persistence is
+not verified.** This work hardens the local artifact boundary and specifies a
+recoverable package and transfer protocol. No model weights were uploaded, no
+external storage was provisioned, and no provider credential or account
+setting was changed.
 
 ## Implemented and verified locally
 
@@ -104,6 +104,58 @@ The protocol relies on provider checksum behavior only as a transfer check;
 the local SHA-256 validation and checkpoint decoder remain authoritative.
 Provider-side interrupted-upload recovery has **not** been tested.
 
+## TASK 006-I3 local package integrity controls
+
+`tools/checkpoint_transfer_manifest.py` prepares and verifies an owner-only
+local staging package. It binds a canonical, deterministic file inventory to
+an experiment ID, source commit, config digest, dataset ID, tokenizer digest,
+and an externally pinned SHA-256 of the manifest. It rejects broad file or
+directory permissions, symlinks, hard links, special files, transient process
+state, unsafe paths, extra or missing files, changed bytes, and packages over
+32 MiB (a caller may choose a lower cap). It uses only Python's standard
+library and performs no network transfer or encryption.
+
+Prepare a new mode-`0700` directory outside the Git checkout, copy the stopped
+run's immutable recovery set into it with mode-`0600` files and mode-`0700`
+subdirectories, then run:
+
+```sh
+python3 tools/checkpoint_transfer_manifest.py create PRIVATE_STAGE \
+  --experiment-id EXPERIMENT_ID \
+  --source-sha SOURCE_COMMIT_SHA \
+  --config-sha256 CONFIG_SHA256 \
+  --dataset-id DATASET_ID \
+  --tokenizer-sha256 TOKENIZER_SHA256
+```
+
+Retain the printed manifest digest through a separately trusted channel. A
+future provider adapter must upload payload files to a unique staging prefix,
+publish `xy-transfer-manifest.json` last, and never overwrite the last
+verified recovery set. Download into a fresh mode-`0700` directory and run
+the corresponding verification command with the same five identity values:
+
+```sh
+python3 tools/checkpoint_transfer_manifest.py verify PRIVATE_STAGE \
+  --manifest-sha256 PINNED_SHA256 \
+  --experiment-id EXPERIMENT_ID \
+  --source-sha SOURCE_COMMIT_SHA \
+  --config-sha256 CONFIG_SHA256 \
+  --dataset-id DATASET_ID \
+  --tokenizer-sha256 TOKENIZER_SHA256
+```
+
+Only after that passes should the native training CLI run `status` and
+`inspect-checkpoint` against the immutable config and package. The manifest
+proves byte inventory and declared identity; it does not itself prove
+checkpoint compatibility, successful restoration, or resumability.
+
+Nine standard-library tests use temporary synthetic files and verify
+deterministic manifest generation, synthetic copy verification, byte changes,
+missing/extra files, identity and digest mismatch, size admission, symlink and
+hard-link rejection, permissions, transient-state rejection, and canonical
+JSON. They are part of Foundation CI. No project checkpoint or trained weight
+was used for this control.
+
 ## Retention
 
 Retain the complete recovery set and one independently verified private copy
@@ -123,3 +175,9 @@ non-training transfer exercise must verify upload, interruption, digest
 comparison, restore, checkpoint inspection, resume, and cleanup. Until this
 exercise passes, do not claim private remote checkpoint persistence or
 detached-runtime recovery.
+
+The exact pending owner decision is: name the existing private destination
+and scope, approve its access controls and retention window, and authorize one
+bounded synthetic-artifact upload/download/interruption/cleanup exercise. If
+the destination needs a new account, permissions, project, credentials, or
+paid services, those setup actions require their own explicit authorization.
