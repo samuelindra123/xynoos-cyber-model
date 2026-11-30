@@ -16,10 +16,10 @@ This change repairs metadata and resume compatibility validation. It does not ch
 
 ## Candidate verification
 
-- `cargo test -p xynoos-training --bin xynoos-train cli_training_stream_keeps_every_v4_row_at_batch_one_context_32 -- --nocapture`: passed; 40 training and 12 validation rows retained. Seed-107 validation baseline: completion NLL `5.751715209653498`, greedy `0/12`, full-sequence CE `5.757103305502036` over 194 tokens, and `802,404,192` forward-work units. No trainer or optimizer update was created.
-- `cargo test -p xynoos-training --lib checkpoint -- --show-output`: 13 passed, including H2 interruption and bitwise resume controls.
+- `cargo test -p xynoos-training --bin xynoos-train -- --show-output` on clean source `c9449ce9ccc729f0bb7078cb32cef863b67afda2`: all 14 CLI tests passed, including scorer, stream, and output-lock controls. The stream retained all 40 training and 12 validation rows. Seed-107 baseline: completion NLL `5.751715209653498`, greedy `0/12`, full-sequence CE `5.757103305502036` over 194 tokens, and `802,404,192` forward-work units. No trainer or optimizer update was created.
+- The clean-source checkpoint-bound scorer matched every validation row's full-sequence NLL within `1e-6` and every legal-token greedy prediction exactly. The step-zero synthetic checkpoint was 10,977,899 bytes; its scorer bound was 507,700,696 work units, owned-memory bound 42,538,846 bytes, and process `VmHWM` 52,973,568 bytes. Model load, scoring, and full CLI elapsed time were 1,116.33 ms, 8,340.89 ms, and 9,465.23 ms respectively. These local controls do not establish hosted-provider or hardware-profile performance.
+- `cargo test -p xynoos-training --lib checkpoint -- --show-output`: 13 passed, including checkpoint codec/failure controls and the bitwise resume trajectory.
 - `cargo test -p xynoos-data --test task006_objective_a_v4`: passed.
 - Objective A v4 generator, independent audit, repository privacy check, formatting, and diff hygiene passed.
-- The CLI scorer integration test requires a clean source attestation and was not considered verified from the dirty working tree; it must be rerun on the committed exact head.
 
 Exact-head hosted CI and independent review of this correction remain required. The prior H2 report continues to describe the historical reviewed checkpoint implementation; this separate later finding does not retroactively alter its recorded test results.
