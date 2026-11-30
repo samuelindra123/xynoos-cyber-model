@@ -15,10 +15,10 @@ This single bounded pilot asks whether the native XYNOOS Cyber 0.1 candidate can
 | Task index | SHA-256 `cd903273ddb7263e15f351b81ec2585efdf8a0bd4de19b5269a02bfb8b4d690f` |
 | Tokenizer | Native train-only BPE, 292 entries; artifact SHA-256 `ec4eb6fbdde8e8a0f7587dc97725ca2c5ad2889f4cc3ace2b21a15a7ee0a6fa7`; fit-record SHA-256 `608232fae592ed7667bdca4730622474fb3ee6c9b9982c230d81889c4428f3aa` |
 | Initialization | Native random initialization, seed `107`; no pretrained weights |
-| Training prefix | First 14 deterministic training rows: 7 even, 7 odd; template counts 4/4/3/3; 73 supervised BPE targets |
+| Training prefix | First 14 deterministic training rows: 7 even, 7 odd; template counts 4/4/3/3; 90 supervised BPE targets |
 | Evaluation | All 12 validation payloads; no test-payload reads, test scoring, or test-based selection |
 
-The unchanged-weight v3 baseline must be regenerated on the exact candidate source. The prior v2 baseline is historical and is not used to set v3 thresholds. The baseline control checks all validation rows, full-vocabulary class-completion NLL, native legal-token greedy accuracy, full-sequence token-weighted cross-entropy, and forward work against the production `B=1, T=32` stream without constructing a trainer. The candidate scorer control compares every row's NLL and greedy token to that full-sequence reference.
+The unchanged-weight baseline is seed 107 at optimizer step zero. On all 12 v3 validation rows, full-vocabulary class-completion NLL is `5.743353157547656`, legal-token greedy accuracy is `0/12`, and full-sequence token-weighted cross-entropy is `5.754272123906000` over 191 supervised tokens. Its padded-stream forward work is `802,398,936` units; initialization adds `20,118,280`, for `822,517,216` total measured work. The control uses production `B=1, T=32` batches without constructing a trainer. The synthetic checkpoint scorer control matches every row's NLL within `1e-6` and every greedy token exactly against that full-sequence reference.
 
 ## Frozen candidate configuration
 
@@ -35,7 +35,7 @@ The candidate schedule performs 14 successful optimizer updates, one microbatch 
 | Owned memory / autograd / data allowance | `64 MiB / 64 MiB / 4 MiB` |
 | Checkpoint maximum / active runtime / attempt runtime | `16 MiB / 120 s / 90 s` |
 | Checkpoint / validation cadence | every `1` update / final update `14` only |
-| Baseline and validation scorer cap | `1,100,000,000` inference work units, `64 MiB`, `90 s` |
+| Baseline work allowance / validation scorer cap | `900,000,000` / `600,000,000` work units, `64 MiB`, `90 s` |
 
 The source commit SHA, raw configuration-file SHA-256, and canonical run-configuration digest must be bound after the implementation source commit is frozen. The repository candidate config must be committed after that source revision so neither digest depends on the commit that contains itself.
 
@@ -43,7 +43,7 @@ The source commit SHA, raw configuration-file SHA-256, and canonical run-configu
 
 The final checkpoint succeeds only if every condition below passes:
 
-1. Mean full-vocabulary NLL for the expected one-token `=even` or `=odd` continuation is at most `5.181253836758498`, exactly 90% of the unchanged-weight baseline above.
+1. Mean full-vocabulary NLL for the expected one-token `=even` or `=odd` continuation is at most `5.169017841792891`, exactly 90% of the unchanged-weight baseline above.
 2. Native legal-token greedy decoding is correct on at least `9/12` validation examples and at least `4/6` examples in each of the two held-out validation templates.
 3. The final checkpoint binds the accepted source, run configuration, dataset, and tokenizer; it reports 14 completed optimizer updates, finite loss and parameter values, changed parameter and AdamW-moment identities, and intact checkpoint integrity. Attempt count may be at most 15 to allow one failed update and recovery.
 4. Runtime, work, memory, token, and checkpoint limits are respected; no nonfinite loss or gradient instability is reported.
@@ -64,7 +64,7 @@ Training work is reserved conservatively by the existing runtime, not inferred f
 | Normal plus one recovery journal workload |  | 5,847,062,956 |
 | Training-lineage configured cap | fixed experiment limit | 5,900,000,000 |
 
-The v2 baseline's measured work is not carried forward: v3 tokenizer identity and all measured controls must be recalculated. One initial trainer construction and one resume reconstruction each add at most `20,118,280` initialization units outside the journal. The native scorer has a separate `1,100,000,000` cap that includes checkpoint loading, tokenizer identity, initialization, native forward passes, and a deterministic bound for its four CLI tokenization passes per validation row. A conservative upper bound using the 5.9B training cap, both trainer initializations, 1.1B baseline allowance, and 1.1B scorer allowance totals `8,140,236,560`, exceeding the current 8B program ceiling. The v3 run bundle is therefore not yet resource-admitted; exact baseline and scorer work must be reconciled before an owner decision. No accepted ceiling is increased here.
+The baseline's 822,517,216 measured units fit a 900,000,000 allowance. The scorer bound is 501,652,405 units: 50,462,686 checkpoint/load work, 75,497,472 native tokenizer/identity reservation, 375,248,095 forward work, 262,936 bounded source-preparation units, and 181,216 per-row tokenizer-preparation units. It fits the reduced 600,000,000 scorer cap with 98,347,595 units of headroom. One initial trainer construction and one resume reconstruction each add at most 20,118,280 initialization units outside the journal. The conservative program envelope is the 5.9B training-lineage cap plus both trainer initializations, the 900M baseline allowance, and 600M scorer cap: `7,440,236,560` units, leaving `559,763,440` under the existing 8B program ceiling. This is analytical work admission using measured software controls, not hosted-provider timing qualification. No accepted engine ceiling is increased.
 
 The journal arithmetic leaves `52,937,044` units below the 5.9B lineage cap for one bounded replay. It does not guarantee replay completion: a process interruption retains the first attempt's full 90-second runtime reservation, leaving at most 30 seconds under the 120-second cumulative cap. Resume must fail closed if its next attempt cannot fit. This does not establish exact hosted wall time, RSS, peak owned memory, cancellation, or resumed duration. Exact-provider repetitions perform optimizer updates on this experiment dataset and remain unauthorized; they are not run as software tests.
 

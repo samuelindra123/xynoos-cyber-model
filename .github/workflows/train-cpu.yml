@@ -244,6 +244,8 @@ jobs:
           EXECUTION_OUTCOME: ${{ steps.execute.outcome }}
           RUN_ID: ${{ github.run_id }}
           TASK_INDEX_SHA: ${{ inputs.task_index_sha256 }}
+          SOURCE_SHA: ${{ inputs.source_revision }}
+          CONFIG_SHA256: ${{ inputs.config_sha256 }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -300,7 +302,8 @@ jobs:
               if final.get("model_id") != "xynoos-cyber-0.1" or final.get("experiment_id") != experiment_id or not final.get("counters"):
                   raise SystemExit("invalid final report")
           if os.environ.get("EXECUTION_OUTCOME") == "success":
-              expected_updates = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))["schedule"]["total_updates"]
+              config_data = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))
+              expected_updates = config_data["schedule"]["total_updates"]
               if final.get("stop_reason") != "schedule_complete" or final["counters"].get("completed_updates") != expected_updates:
                   required_missing.append("complete-schedule-final-report")
               update_norm = final.get("last_parameter_update_norm")
@@ -322,9 +325,9 @@ jobs:
                           "--config", os.environ["CONFIG_ABS"],
                           "--artifact-root", str(root),
                           "--checkpoint-sha256", inspection_data["integrity_payload_sha256"],
-                          "--tokenizer-sha256", json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))["tokenizer_sha256"],
+                          "--tokenizer-sha256", config_data["tokenizer_sha256"],
                           "--task-index-sha256", os.environ["TASK_INDEX_SHA"],
-                          "--work-limit", "1100000000",
+                          "--work-limit", "600000000",
                           "--memory-limit-bytes", str(64 * 1024 * 1024),
                           "--runtime-limit-seconds", "90",
                           "--context-limit", "48",
@@ -339,12 +342,21 @@ jobs:
                       score_rows = score_json.get("validation", {}).get("per_example")
                       if score_json.get("status") != "scored" or score_json.get("model", {}).get("checkpoint_optimizer_step") != expected_updates:
                           required_missing.append("final-validation-score-identity")
+                      if score_json.get("model", {}).get("source_revision") != os.environ["SOURCE_SHA"] or score_json.get("resources", {}).get("configuration_file_sha256") != os.environ["CONFIG_SHA256"]:
+                          required_missing.append("final-validation-source-and-config-binding")
                       if score_json.get("checkpoint", {}).get("sha256") != inspection_data.get("integrity_payload_sha256") or score_json.get("model", {}).get("parameter_sha256") != inspection_data.get("parameter_sha256"):
                           required_missing.append("final-validation-checkpoint-identity")
-                      if score_json.get("dataset", {}).get("task_index_sha256") != os.environ["TASK_INDEX_SHA"] or not isinstance(score_rows, list) or len(score_rows) != 12:
+                      if score_json.get("dataset", {}).get("dataset_id") != config_data.get("dataset_id") or score_json.get("dataset", {}).get("task_index_sha256") != os.environ["TASK_INDEX_SHA"] or score_json.get("dataset", {}).get("tokenizer_sha256") != config_data.get("tokenizer_sha256") or not isinstance(score_rows, list) or len(score_rows) != 12:
                           required_missing.append("complete-bound-validation-score")
                       if not isinstance(score_nll, (int, float)) or not math.isfinite(score_nll) or not isinstance(score_accuracy, (int, float)) or not math.isfinite(score_accuracy):
                           required_missing.append("finite-final-validation-metrics")
+                      else:
+                          per_template = score_json["validation"].get("per_template", {})
+                          if score_nll > 5.169017841792891 or score_accuracy < 9 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 4 for template in ("4", "5")):
+                              required_missing.append("predeclared-learning-criteria")
+                      resources = score_json.get("resources", {})
+                      if resources.get("inference_work_bound_units", 600000001) > 600000000 or resources.get("owned_memory_peak_bound_bytes", 64 * 1024 * 1024 + 1) > 64 * 1024 * 1024:
+                          required_missing.append("inference-resource-limits")
                   else:
                       required_missing.append("native-final-validation-scoring")
           if failure_report.exists():

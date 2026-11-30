@@ -3063,7 +3063,7 @@ mod tests {
                 .as_u64()
                 .unwrap() as u32
         );
-        assert_eq!(validation_supervised_tokens, 192);
+        assert_eq!(validation_supervised_tokens, 191);
         eprintln!(
             "TASK006_I_V4_BASELINE seed=107 validation_examples={validation_examples} completion_token_nll={:.15} greedy_exact_class_tokens={exact_class_tokens}/{validation_examples} full_sequence_token_weighted_cross_entropy={:.15} supervised_tokens={validation_supervised_tokens} forward_work={validation_forward_work} completion_token_ids==even:{};=odd:{}",
             class_token_nll / validation_examples as f64,
@@ -3148,7 +3148,7 @@ mod tests {
                 checkpoint_sha256: "00".repeat(32),
                 tokenizer_sha256: tokenizer_sha256.clone(),
                 task_index_sha256: "00".repeat(32),
-                work_limit: Some(1_100_000_000),
+                work_limit: Some(600_000_000),
                 memory_limit_bytes: Some(1),
                 runtime_limit_seconds: Some(90),
                 context_limit: Some(InferenceLimits::MAX_CONTEXT_TOKENS),
@@ -3204,7 +3204,7 @@ mod tests {
                 checkpoint_sha256: hex(&checkpoint.digest),
                 tokenizer_sha256,
                 task_index_sha256: task_index_sha256.clone(),
-                work_limit: Some(1_100_000_000),
+                work_limit: Some(600_000_000),
                 memory_limit_bytes: Some(64 * 1024 * 1024),
                 runtime_limit_seconds: Some(90),
                 context_limit: Some(InferenceLimits::MAX_CONTEXT_TOKENS),
@@ -3239,7 +3239,7 @@ mod tests {
             output["resources"]["inference_work_bound_units"]
                 .as_u64()
                 .unwrap()
-                <= 1_100_000_000
+                <= 600_000_000
         );
         assert!(
             output["resources"]["owned_memory_peak_bound_bytes"]
