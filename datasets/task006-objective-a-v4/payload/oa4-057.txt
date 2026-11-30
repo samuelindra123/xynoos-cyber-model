@@ -1,1 +1,1 @@
-P=parity2(62) case "=even
+P=parity2(62) case (=even

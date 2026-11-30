@@ -1,1 +1,1 @@
-parity2(157) case n=odd
+parity2(109) case s=odd

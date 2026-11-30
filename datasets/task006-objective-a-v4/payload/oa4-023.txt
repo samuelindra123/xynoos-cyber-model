@@ -1,1 +1,1 @@
-parity2 53 case z=odd
+parity2 53 case e=odd

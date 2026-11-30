@@ -1,1 +1,1 @@
-parity2[37] case s=odd
+parity2[145] case g=odd

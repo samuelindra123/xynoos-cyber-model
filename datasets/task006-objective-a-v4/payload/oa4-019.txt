@@ -1,1 +1,1 @@
-parity2 94 case j=even
+parity2 58 case a=even

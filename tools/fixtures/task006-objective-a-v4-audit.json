@@ -13,7 +13,7 @@
       5
     ],
     "oa4-003": [
-      3
+      4
     ],
     "oa4-004": [
       5
@@ -25,34 +25,34 @@
       5
     ],
     "oa4-007": [
-      4
+      5
     ],
     "oa4-008": [
-      4
+      5
     ],
     "oa4-009": [
       5
     ],
     "oa4-010": [
-      5
+      6
     ],
     "oa4-011": [
-      4
+      5
     ],
     "oa4-012": [
-      4
+      6
     ],
     "oa4-013": [
-      5
+      4
     ],
     "oa4-014": [
-      5
+      4
     ],
     "oa4-015": [
-      4
+      6
     ],
     "oa4-016": [
-      4
+      5
     ],
     "oa4-017": [
       5
@@ -67,7 +67,7 @@
       5
     ],
     "oa4-021": [
-      4
+      3
     ],
     "oa4-022": [
       4
@@ -82,7 +82,7 @@
       5
     ],
     "oa4-026": [
-      4
+      5
     ],
     "oa4-027": [
       4
@@ -91,13 +91,13 @@
       5
     ],
     "oa4-029": [
-      6
+      4
     ],
     "oa4-030": [
-      5
+      4
     ],
     "oa4-031": [
-      5
+      4
     ],
     "oa4-032": [
       5
@@ -106,10 +106,10 @@
       6
     ],
     "oa4-034": [
-      5
+      4
     ],
     "oa4-035": [
-      6
+      5
     ],
     "oa4-036": [
       5
@@ -124,16 +124,16 @@
       4
     ],
     "oa4-040": [
-      5
+      4
     ],
     "oa4-041": [
-      10
+      11
     ],
     "oa4-042": [
-      15
+      16
     ],
     "oa4-043": [
-      11
+      12
     ],
     "oa4-044": [
       15
@@ -142,10 +142,10 @@
       12
     ],
     "oa4-046": [
-      16
+      17
     ],
     "oa4-047": [
-      12
+      13
     ],
     "oa4-048": [
       16
@@ -154,10 +154,10 @@
       13
     ],
     "oa4-050": [
-      17
+      16
     ],
     "oa4-051": [
-      13
+      12
     ],
     "oa4-052": [
       17
@@ -187,16 +187,16 @@
       6
     ],
     "oa4-061": [
-      8
+      7
     ],
     "oa4-062": [
       8
     ],
     "oa4-063": [
-      7
+      8
     ],
     "oa4-064": [
-      8
+      7
     ]
   },
   "answer_bpe_position_max": 18,
@@ -355,7 +355,7 @@
   },
   "cross_split_near_duplicate_pair_count": 0,
   "cross_split_near_duplicate_pairs": [],
-  "dataset_id": "2c833b0cd69b40cfce27aa6843da3d378ac37bb1c8a90bacde761c3fc1a8c22c",
+  "dataset_id": "b0f2e2aa5662dd10328faf3e5bf3d4960907196e2294bf99d7b5e92907b2b058",
   "decimal_operand_lengths_by_template_and_class": {
     "test": {
       "6": {
@@ -441,16 +441,16 @@
           "3": 1
         },
         "odd": {
-          "1": 1,
+          "1": 0,
           "2": 1,
-          "3": 1
+          "3": 2
         }
       },
       "5": {
         "even": {
-          "1": 1,
+          "1": 0,
           "2": 1,
-          "3": 1
+          "3": 2
         },
         "odd": {
           "1": 1,
@@ -460,7 +460,7 @@
       }
     }
   },
-  "document_registry_sha256": "f55b0dbab29761d91581a935a1edf9473d3ded2750902b9d711f9675544a7c74",
+  "document_registry_sha256": "3371c26a335452cfe243f557d28eaaad556ab30c1aaff36a92005d2f27d9caa5",
   "exact_task_prompt_rules_verified": true,
   "first_14_train_classes_balanced": true,
   "first_16_train_labels_balanced_by_template": true,
@@ -498,8 +498,8 @@
     "64 answer starts fall inside a BPE token; answer-bearing loss includes the intersecting token and is not strict answer-only loss for those rows.",
     "This is AI-authored project synthetic data with an independent automated audit; a human quality review remains required before experiment admission."
   ],
-  "manifest_sha256": "f9fdae32396173da88070696643d464a20e45a95337d9f4e1aa280c99c2ef103",
-  "max_cross_split_character_trigram_jaccard": 0.518519,
+  "manifest_sha256": "32cc2302c875906e333f62e707098e7d54038ff36fd370add59acf093453ef2c",
+  "max_cross_split_character_trigram_jaccard": 0.535714,
   "near_duplicate_threshold": 0.82,
   "normalized_exact_cross_split_duplicates": [],
   "public_test_used_for_model_selection": false,
@@ -511,11 +511,11 @@
   },
   "schema_version": 1,
   "semantic_input_groups_unique_across_splits": true,
-  "source_registry_sha256": "f78cc27413c589b962a8c253fc111658baa5746a71da167099247b3504e52a99",
+  "source_registry_sha256": "0739b8e2fa697d517abc7798b897bb836b9060494d27c87ecaaa8f48ef99eaa8",
   "supervised_targets_by_split": {
-    "test": 106,
-    "train": 267,
-    "validation": 191
+    "test": 105,
+    "train": 268,
+    "validation": 194
   },
   "tag_categories_balanced_by_template_and_answer": true,
   "tag_categories_by_template_and_class": {
@@ -633,7 +633,7 @@
       "parity": 12
     }
   },
-  "task_index_sha256": "cd903273ddb7263e15f351b81ec2585efdf8a0bd4de19b5269a02bfb8b4d690f",
+  "task_index_sha256": "48dc56a36adb3a5f40ca24a48db1657048e69e34f966ebeb457830c6acc07dd9",
   "template_overlap_between_splits": {
     "train_vs_test/parity": [],
     "train_vs_validation/parity": [],
@@ -662,26 +662,32 @@
       ]
     }
   },
-  "tokenizer_artifact_sha256": "ec4eb6fbdde8e8a0f7587dc97725ca2c5ad2889f4cc3ace2b21a15a7ee0a6fa7",
+  "tokenizer_artifact_sha256": "b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73",
   "tokenizer_fit": {
     "artifact_recomputed_by_separate_standard_library_audit": true,
     "fit_records": 40,
     "fit_split": "train",
     "heldout_rows_used_in_fit": 0,
-    "train_manifest_sha256_recomputed": "7dff5f4a2142c91f8ceec2bc0395f42041e4b6a5baa917ccd746c117a8eec4ad"
+    "train_manifest_sha256_recomputed": "c55996f13cde3dfe601ac74bb652f63e6c96d62d9061f9b80ce79a01b4faff04"
   },
-  "tokenizer_fit_record_sha256": "608232fae592ed7667bdca4730622474fb3ee6c9b9982c230d81889c4428f3aa",
+  "tokenizer_fit_record_sha256": "8c629e54b128c189071086f99ed64924d2a5c7c0a1890f5a1a1b5d8c1fd47f71",
   "unique_neutral_casefold_tags": true,
-  "validation_first_decimal_digit_parity_classifier_max_accuracy": 8,
+  "validation_first_decimal_digit_parity_classifier_max_accuracy": 6,
   "validation_first_decimal_digit_parity_counts": {
     "0": {
       "even": 2,
-      "odd": 0
+      "odd": 2
     },
     "1": {
       "even": 4,
-      "odd": 6
+      "odd": 4
     }
   },
-  "validation_length_only_classifier_max_accuracy": 6
+  "validation_length_only_classifier_max_accuracy": 6,
+  "validation_simple_shortcut_classifier_max_accuracies": {
+    "digital_root_parity": 7,
+    "second_decimal_digit_inverted_for_three_digits": 9,
+    "second_decimal_digit_with_short_input_fallback": 9
+  },
+  "validation_three_digit_middle_digit_parity_accuracy": 3
 }

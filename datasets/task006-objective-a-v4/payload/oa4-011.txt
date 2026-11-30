@@ -1,1 +1,1 @@
-parity2 18 case 3=even
+parity2 110 case 9=even

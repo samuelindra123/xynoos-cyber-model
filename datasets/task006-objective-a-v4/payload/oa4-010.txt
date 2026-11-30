@@ -1,1 +1,1 @@
-parity2:90 case 6=even
+parity2:240 case 8=even

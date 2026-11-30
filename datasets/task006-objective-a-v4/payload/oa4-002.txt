@@ -1,1 +1,1 @@
-parity2:60 case g=even
+parity2:48 case m=even

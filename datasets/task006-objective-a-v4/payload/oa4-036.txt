@@ -1,1 +1,1 @@
-parity2[189] case q=odd
+parity2[41] case l=odd

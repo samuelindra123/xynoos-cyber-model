@@ -20,7 +20,7 @@ TEMPLATE_SPLITS = {
     "test": {6, 7},
 }
 SPLIT_SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
-SELECTION_SEED = "task006-objective-a-v4-leading-digit-parity-balanced-select-252900"
+SELECTION_SEED = "task006-objective-a-v4-position-proxy-balanced-select-2600"
 TAG_POOLS = {
     "letter": tuple(string.ascii_lowercase),
     "digit": tuple(string.digits),
@@ -53,6 +53,28 @@ TEMPLATE_LENGTH_QUOTAS = {
         6: {1: 1, 2: 1, 3: 1},
         7: {1: 1, 2: 1, 3: 1},
     },
+}
+VALIDATION_CLASS_LENGTH_QUOTAS = {
+    4: {"even": {1: 1, 2: 1, 3: 1}, "odd": {1: 0, 2: 1, 3: 2}},
+    5: {"even": {1: 0, 2: 1, 3: 2}, "odd": {1: 1, 2: 1, 3: 1}},
+}
+TRAIN_LENGTH_ORDER = {
+    0: {"even": (1, 2, 2, 3, 3), "odd": (1, 2, 2, 3, 3)},
+    1: {"even": (2, 3, 2, 2, 3), "odd": (2, 3, 2, 2, 3)},
+    2: {"even": (3, 3, 2, 2, 2), "odd": (3, 3, 2, 2, 2)},
+    3: {"even": (3, 3, 2, 2, 2), "odd": (3, 3, 2, 2, 2)},
+}
+TRAIN_PREFIX_THREE_DIGIT_SLOTS = {
+    "even": {2: (True, True), 4: (True, False), 5: (False, True), 6: (False, False)},
+    "odd": {2: (True, True), 4: (True, False), 6: (False, True), 7: (False, False)},
+}
+VALIDATION_TWO_DIGIT_FEATURES = {
+    "even": ((1, False), (0, True)),
+    "odd": ((0, False), (1, True)),
+}
+VALIDATION_THREE_DIGIT_FEATURES = {
+    "even": ((False, True), (False, False), (True, False)),
+    "odd": ((True, True), (True, False), (False, True)),
 }
 
 
@@ -101,6 +123,78 @@ def input_group_id(family, inputs):
     return sha(b"XYNOOS-TASK-INPUT-GROUP-V1\0" + family.encode("ascii") + b"\0" + group)
 
 
+def digit_root_parity(number):
+    root = 0 if number == 0 else (number - 1) % 9 + 1
+    return root % 2
+
+
+def class_length_quota(split, template_index, target, digit_length):
+    if split == "validation":
+        return VALIDATION_CLASS_LENGTH_QUOTAS[template_index][target][digit_length]
+    return TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
+
+
+def selected_train_candidates(ranked, digit_length, target, count):
+    target_parity = int(target == "odd")
+    if digit_length == 2:
+        matching = [item for item in ranked if digit_root_parity(item[2]) == target_parity]
+        mismatching = [item for item in ranked if digit_root_parity(item[2]) != target_parity]
+        if count < 3 or not matching or not mismatching:
+            raise ValueError("training prefix lacks its two-digit digital-root control")
+        ordered = [matching[0], None, mismatching[0]]
+        selected = {matching[0][1], mismatching[0][1]}
+        remainder = [item for item in ranked if item[1] not in selected]
+        for index in range(count):
+            if index >= len(ordered):
+                ordered.append(None)
+            if ordered[index] is None:
+                ordered[index] = remainder.pop(0)
+        return ordered[:count]
+    if digit_length != 3:
+        return ranked[:count]
+    cells = {}
+    for item in ranked:
+        number = item[2]
+        feature = ((number // 10) % 10 % 2 == target_parity, digit_root_parity(number) == target_parity)
+        cells.setdefault(feature, []).append(item)
+    slots = [None] * count
+    selected = set()
+    for index, feature in TRAIN_PREFIX_THREE_DIGIT_SLOTS[target].items():
+        if not cells.get(feature):
+            raise ValueError("training prefix lacks its three-digit feature control")
+        slots[index] = cells[feature][0]
+        selected.add(cells[feature][0][1])
+    remainder = iter(item for item in ranked if item[1] not in selected)
+    for index, item in enumerate(slots):
+        if item is None:
+            slots[index] = next(remainder)
+    return slots
+
+
+def selected_validation_candidates(ranked, digit_length, target, count):
+    if digit_length == 1:
+        return ranked[:count]
+    target_parity = int(target == "odd")
+    cells = {}
+    for item in ranked:
+        number = item[2]
+        feature = (
+            (int(str(number)[0]) % 2, digit_root_parity(number) == target_parity)
+            if digit_length == 2
+            else ((number // 10) % 10 % 2 == target_parity, digit_root_parity(number) == target_parity)
+        )
+        cells.setdefault(feature, []).append(item)
+    features = VALIDATION_TWO_DIGIT_FEATURES[target] if digit_length == 2 else VALIDATION_THREE_DIGIT_FEATURES[target]
+    chosen = []
+    for feature in features:
+        if not cells.get(feature):
+            raise ValueError("validation lacks an independently specified shortcut stratum")
+        chosen.append(cells[feature][0])
+    if len(chosen) != count:
+        raise ValueError("validation shortcut strata disagree with their frozen class quota")
+    return chosen
+
+
 def expected_stratified_assignments():
     strata = {}
     for number in range(256):
@@ -118,49 +212,31 @@ def expected_stratified_assignments():
         else:
             split = "test"
         rank = hashlib.sha256(
-                b"XYNOOS-TASK-STRATIFIED-SELECT-V2\0"
-                + SELECTION_SEED.encode("ascii")
+            b"XYNOOS-TASK-STRATIFIED-SELECT-V2\0"
+            + SELECTION_SEED.encode("ascii")
             + b"\0"
             + bytes.fromhex(group_id)
         ).digest()
         strata.setdefault((digit_length, target, split), []).append((rank, group_id, number))
-
-    validation_leading_digit_parity = {}
-    for digit_length in (2, 3):
-        counts = {
-            parity: {
-                target: sum(
-                    1
-                    for _, _, number in strata.get((digit_length, target, "validation"), [])
-                    if int(str(number)[0]) % 2 == parity
-                )
-                for target in ("even", "odd")
-            }
-            for parity in (0, 1)
-        }
-        selected_parity = max(
-            (0, 1),
-            key=lambda parity: (min(counts[parity].values()), -parity),
-        )
-        if min(counts[selected_parity].values()) < len(TEMPLATE_SPLITS["validation"]):
-            raise ValueError("validation lacks a leading-digit-parity balanced stratum")
-        validation_leading_digit_parity[digit_length] = selected_parity
 
     expected = {}
     for digit_length in (1, 2, 3):
         for target in ("even", "odd"):
             for split in SPLITS:
                 ranked = sorted(strata.get((digit_length, target, split), []))
-                if split == "validation" and digit_length in validation_leading_digit_parity:
-                    selected_parity = validation_leading_digit_parity[digit_length]
-                    ranked = [
-                        candidate
-                        for candidate in ranked
-                        if int(str(candidate[2])[0]) % 2 == selected_parity
-                    ]
+                total_quota = sum(
+                    class_length_quota(split, template_index, target, digit_length)
+                    for template_index in sorted(TEMPLATE_SPLITS[split])
+                )
+                if split == "train":
+                    ranked = selected_train_candidates(ranked, digit_length, target, total_quota)
+                elif split == "validation":
+                    ranked = selected_validation_candidates(ranked, digit_length, target, total_quota)
+                else:
+                    ranked = ranked[:total_quota]
                 cursor = 0
                 for template_index in sorted(TEMPLATE_SPLITS[split]):
-                    count = TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
+                    count = class_length_quota(split, template_index, target, digit_length)
                     chosen = ranked[cursor : cursor + count]
                     if len(chosen) != count:
                         raise ValueError("stratified split quotas exceed a deterministic split")
@@ -356,8 +432,8 @@ def build():
         raise ValueError("v4 must preserve the native SHA-256 group split validator")
     if manifest["split_seed"] != SPLIT_SEED:
         raise ValueError("v4 must use its separately versioned split seed")
-    if manifest.get("dataset_version") != "3":
-        raise ValueError("v4 leading-digit-balance revision must use dataset version 3")
+    if manifest.get("dataset_version") != "4":
+        raise ValueError("v4 positional-shortcut control must use dataset version 4")
     source_bytes = (DATASET / "sources.jsonl").read_bytes()
     document_bytes = (DATASET / "documents.jsonl").read_bytes()
     source_lines = source_bytes.splitlines(keepends=True)
@@ -701,7 +777,13 @@ def build():
                     digit_length: length_counts[(split, template_index, target, digit_length)]
                     for digit_length in (1, 2, 3)
                 }
-                if observed != TEMPLATE_LENGTH_QUOTAS[split][template_index]:
+                expected_lengths = {
+                    digit_length: class_length_quota(
+                        split, template_index, target, digit_length
+                    )
+                    for digit_length in (1, 2, 3)
+                }
+                if observed != expected_lengths:
                     raise ValueError(
                         f"decimal operand lengths are not balanced as specified in {split}/{template_index}/{target}"
                     )
@@ -733,6 +815,41 @@ def build():
     )
     if validation_first_digit_parity_accuracy > 8:
         raise ValueError("validation admits a first-decimal-digit-parity shortcut above 8/12")
+    validation_second_digit = Counter(
+        (
+            int(str(task["inputs"]["integer"])[min(1, len(str(task["inputs"]["integer"])) - 1)]) % 2)
+            == (task["target"] == "odd")
+            for task in examples
+            if task["split"] == "validation"
+        )
+    validation_inverted_three_digit = Counter(
+        (
+            (int(str(task["inputs"]["integer"])[min(1, len(str(task["inputs"]["integer"])) - 1)]) % 2)
+            ^ (len(str(task["inputs"]["integer"])) == 3)
+        )
+        == (task["target"] == "odd")
+        for task in examples
+        if task["split"] == "validation"
+    )
+    validation_digital_root = Counter(
+        digit_root_parity(task["inputs"]["integer"]) == (task["target"] == "odd")
+        for task in examples
+        if task["split"] == "validation"
+    )
+    validation_shortcut_accuracies = {
+        "second_decimal_digit_with_short_input_fallback": validation_second_digit[True],
+        "second_decimal_digit_inverted_for_three_digits": validation_inverted_three_digit[True],
+        "digital_root_parity": validation_digital_root[True],
+    }
+    if any(accuracy >= 10 for accuracy in validation_shortcut_accuracies.values()):
+        raise ValueError("validation admits a positional or digital-root shortcut at the learning gate")
+    three_digit_middle_match = sum(
+        ((int(str(task["inputs"]["integer"])[1]) % 2) == (task["target"] == "odd"))
+        for task in examples
+        if task["split"] == "validation" and task["operand_decimal_digits"] == 3
+    )
+    if three_digit_middle_match != 3:
+        raise ValueError("three-digit validation must balance middle-digit parity")
 
     category_counts = Counter(
         (
@@ -783,6 +900,29 @@ def build():
                 0: 4, 1: 4, 2: 3, 3: 3
             }:
                 raise ValueError("the first 14 training rows must cover all templates")
+            if Counter(task["operand_decimal_digits"] for task in first_14) != {
+                1: 2, 2: 4, 3: 8
+            }:
+                raise ValueError("the first 14 training rows must cover one-, two-, and three-digit operands")
+            for target in ("even", "odd"):
+                three_digit_prefix = [
+                    task for task in first_14
+                    if task["target"] == target and task["operand_decimal_digits"] == 3
+                ]
+                feature_cells = Counter(
+                    (
+                        int(str(task["inputs"]["integer"])[1]) % 2 == (target == "odd"),
+                        digit_root_parity(task["inputs"]["integer"]) == (target == "odd"),
+                    )
+                    for task in three_digit_prefix
+                )
+                if feature_cells != Counter({
+                    (True, True): 1,
+                    (True, False): 1,
+                    (False, True): 1,
+                    (False, False): 1,
+                }):
+                    raise ValueError("the first 14 training rows must balance positional and digital-root parity")
             first_24_counts = Counter(
                 families[row["document_id"]]["template_index"]
                 for row in ordered_rows[:24]
@@ -934,6 +1074,8 @@ def build():
         },
         "validation_length_only_classifier_max_accuracy": validation_length_only_accuracy,
         "validation_first_decimal_digit_parity_classifier_max_accuracy": validation_first_digit_parity_accuracy,
+        "validation_simple_shortcut_classifier_max_accuracies": validation_shortcut_accuracies,
+        "validation_three_digit_middle_digit_parity_accuracy": three_digit_middle_match,
         "validation_first_decimal_digit_parity_counts": {
             str(parity): {
                 target: validation_first_digit_parity[(parity, target)]

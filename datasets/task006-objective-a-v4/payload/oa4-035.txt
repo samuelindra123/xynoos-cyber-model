@@ -1,1 +1,1 @@
-parity2 206 case \=even
+parity2 26 case )=even

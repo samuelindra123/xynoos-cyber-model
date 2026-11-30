@@ -1,1 +1,1 @@
-P=parity2(159) case #=odd
+P=parity2(115) case 3=odd

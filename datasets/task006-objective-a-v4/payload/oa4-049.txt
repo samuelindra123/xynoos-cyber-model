@@ -1,1 +1,1 @@
-parity(116) id 8=even
+parity(116) id 2=even

@@ -1125,6 +1125,7 @@ mod tests {
             &model,
             &optimizer,
             CheckpointCounters::default(),
+            xynoos_data::Tail::Drop,
         )
         .unwrap();
         let root = root();
@@ -1308,6 +1309,7 @@ mod tests {
             &model,
             &optimizer,
             CheckpointCounters::default(),
+            xynoos_data::Tail::Drop,
         )
         .unwrap();
         let root = root();
@@ -1373,6 +1375,7 @@ mod tests {
             &model,
             &optimizer,
             CheckpointCounters::default(),
+            xynoos_data::Tail::Drop,
         )
         .unwrap();
         let root = root();

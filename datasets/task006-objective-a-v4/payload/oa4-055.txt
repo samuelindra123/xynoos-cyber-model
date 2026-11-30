@@ -1,1 +1,1 @@
-P=parity2(5) case i=odd
+P=parity2(3) case !=odd

@@ -1,1 +1,1 @@
-parity2:152 case r=even
+parity2:96 case i=even

@@ -1,1 +1,1 @@
-parity2(34) case 2=even
+parity2(38) case 1=even

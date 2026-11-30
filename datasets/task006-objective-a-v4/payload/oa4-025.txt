@@ -1,1 +1,1 @@
-parity2(186) case b=even
+parity2(232) case `=even

@@ -1,1 +1,1 @@
-parity2:83 case e=odd
+parity2:47 case f=odd

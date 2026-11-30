@@ -1,1 +1,1 @@
-parity2 12 case w=even
+parity2 102 case d=even

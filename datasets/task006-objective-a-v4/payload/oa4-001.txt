@@ -1,1 +1,1 @@
-parity2(4) case a=even
+parity2(4) case x=even

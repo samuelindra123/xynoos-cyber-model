@@ -1,1 +1,1 @@
-parity2[103] case ~=odd
+parity2[29] case j=odd

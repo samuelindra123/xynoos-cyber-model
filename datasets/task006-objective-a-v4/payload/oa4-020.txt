@@ -1,1 +1,1 @@
-parity2[77] case h=odd
+parity2[43] case /=odd

@@ -1,1 +1,1 @@
-parity-case[39] id _=odd
+parity-case[39] id $=odd

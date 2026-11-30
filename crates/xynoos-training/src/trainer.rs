@@ -240,6 +240,7 @@ pub struct Trainer<S: BatchSource> {
     identity: RunIdentity,
     config: TrainingConfig,
     source: S,
+    tail_policy: xynoos_data::Tail,
     model: Transformer,
     optimizer: AdamW,
     accumulator: Option<WeightedGradientAccumulator>,
@@ -295,6 +296,7 @@ impl<S: BatchSource> Trainer<S> {
         resume: Option<()>,
     ) -> Result<Self> {
         let started = Instant::now();
+        let tail_policy = source.tail_policy();
         validate_root(root)?;
         config.validate_static()?;
         if source.split() != xynoos_data::Split::Train
@@ -376,6 +378,9 @@ impl<S: BatchSource> Trainer<S> {
                     != next_batch_identity(&source.order_identity(), checkpoint.cursor)
             {
                 return Err(TrainingError::Checkpoint("next_batch_identity_mismatch"));
+            }
+            if tail_policy != checkpoint.tail_policy {
+                return Err(TrainingError::Checkpoint("tail_policy_mismatch"));
             }
             source.seek_to(checkpoint.cursor)?;
             journal.reconcile_checkpoint(checkpoint.counters)?;
@@ -489,6 +494,7 @@ impl<S: BatchSource> Trainer<S> {
             identity,
             config,
             source,
+            tail_policy,
             model,
             optimizer,
             accumulator: Some(accumulator),
@@ -1125,6 +1131,7 @@ impl<S: BatchSource> Trainer<S> {
             &self.model,
             &self.optimizer,
             self.counters,
+            self.tail_policy,
         )?;
         let _reservation = self
             .run_budget

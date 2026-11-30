@@ -197,6 +197,7 @@ jobs:
               output.write(f"CONFIG_ABS={config_path}\n")
               output.write(f"SOURCE_ABS={source_workspace}\n")
               output.write(f"TASK_INDEX_SHA={os.environ['TASK_INDEX_SHA256']}\n")
+              output.write(f"MAX_ATTEMPT_RUNTIME_SECONDS={limits['max_attempt_runtime_seconds']}\n")
           print(f"Validated config for {config['experiment_id']} at source {config['source_revision']}")
           print(f"Configuration revision: {config_head}; SHA-256: {os.environ['CONFIG_SHA256']}")
           print(f"Training dispatch authorized: {os.environ['RUN_AUTHORIZED']}")
@@ -238,6 +239,7 @@ jobs:
           timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT"
 
       - name: Verify runtime artifacts and produce integrity manifest
+        id: artifacts
         if: ${{ always() && inputs.authorize_training_run && steps.validate.outcome == 'success' }}
         env:
           TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
@@ -290,11 +292,14 @@ jobs:
                   inspection.write_text(json.dumps(parsed, sort_keys=True) + "\n", encoding="utf-8")
               else:
                   required_missing.append("valid-checkpoint-inspection")
+          validation_events = []
           if metrics.exists():
               for line in metrics.read_text(encoding="utf-8").splitlines():
                   event = json.loads(line)
                   if event.get("schema_version") != 1 or event.get("experiment_id") != experiment_id:
                       raise SystemExit("invalid structured metrics event")
+                  if event.get("event") == "validation":
+                      validation_events.append(event)
               if metrics.stat().st_size == 0:
                   required_missing.append("nonempty-metrics.jsonl")
           if report.exists():
@@ -304,8 +309,40 @@ jobs:
           if os.environ.get("EXECUTION_OUTCOME") == "success":
               config_data = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))
               expected_updates = config_data["schedule"]["total_updates"]
+              limits = config_data["limits"]
               if final.get("stop_reason") != "schedule_complete" or final["counters"].get("completed_updates") != expected_updates:
                   required_missing.append("complete-schedule-final-report")
+              counters = final.get("counters", {})
+              bounded_counters = (
+                  ("cumulative_work", limits["cumulative_work"]),
+                  ("attempted_consumed_tokens", limits["consumed_tokens"]),
+                  ("attempted_supervised_tokens", limits["supervised_tokens"]),
+                  ("attempted_updates", limits["max_updates"]),
+                  ("cumulative_runtime_ns", limits["max_runtime_seconds"] * 1_000_000_000),
+              )
+              for name, maximum in bounded_counters:
+                  value = counters.get(name)
+                  if not isinstance(value, int) or isinstance(value, bool) or value < 0 or value > maximum:
+                      required_missing.append("training-resource-cap-" + name)
+              if counters.get("validation_supervised_tokens", 0) <= 0:
+                  required_missing.append("final-validation-supervised-tokens")
+              if len(validation_events) != 1:
+                  required_missing.append("exactly-one-final-validation-event")
+              else:
+                  validation_event = validation_events[0]
+                  validation_loss = validation_event.get("loss")
+                  if (
+                      validation_event.get("coverage_complete") is not True
+                      or validation_event.get("test_access") is not False
+                      or validation_event.get("batch_count") != config_data["evaluation"]["max_batches"]
+                      or not isinstance(validation_event.get("supervised_tokens"), int)
+                      or isinstance(validation_event.get("supervised_tokens"), bool)
+                      or validation_event.get("supervised_tokens") <= 0
+                      or validation_event.get("supervised_tokens") != counters.get("validation_supervised_tokens")
+                      or not isinstance(validation_loss, (int, float))
+                      or not math.isfinite(validation_loss)
+                  ):
+                      required_missing.append("complete-finite-full-sequence-validation")
               update_norm = final.get("last_parameter_update_norm")
               if not isinstance(update_norm, (int, float)) or not math.isfinite(update_norm) or update_norm <= 0:
                   required_missing.append("nonzero-final-parameter-update")
@@ -329,10 +366,11 @@ jobs:
                           "--task-index-sha256", os.environ["TASK_INDEX_SHA"],
                           "--work-limit", "600000000",
                           "--memory-limit-bytes", str(64 * 1024 * 1024),
-                          "--runtime-limit-seconds", "90",
+                          "--runtime-limit-seconds", os.environ["MAX_ATTEMPT_RUNTIME_SECONDS"],
                           "--context-limit", "48",
                       ],
-                      check=False, capture_output=True, text=True, timeout=120,
+                      check=False, capture_output=True, text=True,
+                      timeout=int(os.environ["MAX_ATTEMPT_RUNTIME_SECONDS"]) + 30,
                   )
                   if scored.returncode == 0:
                       score_json = json.loads(scored.stdout)
@@ -352,7 +390,12 @@ jobs:
                           required_missing.append("finite-final-validation-metrics")
                       else:
                           per_template = score_json["validation"].get("per_template", {})
-                          if score_nll > 5.169017841792891 or score_accuracy < 9 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 4 for template in ("4", "5")):
+                          three_digit_rows = [row for row in score_rows if row.get("operand_decimal_digits") == 3] if isinstance(score_rows, list) else []
+                          three_digit_correct = sum(
+                              row.get("predicted_token_id") == row.get("expected_token_id")
+                              for row in three_digit_rows
+                          )
+                          if score_nll > 5.176543688688148 or score_accuracy < 10 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 5 for template in ("4", "5")) or len(three_digit_rows) != 6 or three_digit_correct < 4:
                               required_missing.append("predeclared-learning-criteria")
                       resources = score_json.get("resources", {})
                       if resources.get("inference_work_bound_units", 600000001) > 600000000 or resources.get("owned_memory_peak_bound_bytes", 64 * 1024 * 1024 + 1) > 64 * 1024 * 1024:
@@ -385,16 +428,34 @@ jobs:
               "missing_required_success_artifacts": required_missing,
               "model_weights_retained_as_upload": False,
           }
-          (root / "artifact-integrity.json").write_text(json.dumps(integrity, sort_keys=True) + "\n", encoding="utf-8")
-          upload = [path for path in (report, failure_report, metrics, handoff, inspection, validation_score, root / "artifact-integrity.json", process_error) if path.exists()]
+          integrity_path = root / "artifact-integrity.json"
+          integrity_path.write_text(json.dumps(integrity, sort_keys=True) + "\n", encoding="utf-8")
+          for path, limit in ((inspection, 64 * 1024), (validation_score, 256 * 1024), (integrity_path, 64 * 1024)):
+              if path.exists() and (not path.is_file() or path.is_symlink() or path.stat().st_size > limit):
+                  raise SystemExit(f"invalid or oversized generated artifact: {path.name}")
+          upload = [path for path in (report, failure_report, metrics, handoff, inspection, validation_score, integrity_path, process_error) if path.exists()]
           if sum(path.stat().st_size for path in upload) > 2 * 1024 * 1024:
               raise SystemExit("uploadable logs and reports exceed the 2 MiB artifact cap")
-          if os.environ.get("EXECUTION_OUTCOME") == "success" and required_missing:
-              raise SystemExit("successful run is missing required validated artifacts: " + ", ".join(required_missing))
+          PY
+
+      - name: Enforce completed-run acceptance gates
+        if: ${{ success() && inputs.authorize_training_run && steps.execute.outcome == 'success' && steps.artifacts.outcome == 'success' }}
+        env:
+          ARTIFACT_ROOT: ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          integrity = json.loads((Path(os.environ["ARTIFACT_ROOT"]) / "artifact-integrity.json").read_text(encoding="utf-8"))
+          missing = integrity.get("missing_required_success_artifacts")
+          if not isinstance(missing, list) or missing:
+              raise SystemExit("successful run is missing validated acceptance evidence: " + ", ".join(missing or ["invalid integrity manifest"]))
           PY
 
       - name: Upload bounded logs and reports without model weights
-        if: ${{ always() && inputs.authorize_training_run }}
+        if: ${{ always() && inputs.authorize_training_run && steps.artifacts.outcome == 'success' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: xynoos-native-cpu-${{ github.run_id }}

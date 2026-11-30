@@ -619,8 +619,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     // applies backpressure to stdout.
                     drop(_generation_lineage_lock);
                     drop(_launch_lock);
-                    let stdout = std::io::stdout();
-                    let mut stdout = stdout.lock();
+                    let mut stdout = std::io::stdout();
                     writeln!(stdout, "{output}")
                         .and_then(|()| stdout.flush())
                         .map_err(|error| report(format!("generation output: {error}")))?;
@@ -635,7 +634,29 @@ fn dispatch(args: Args) -> Result<(), i32> {
                     })?;
                     let output = score_validation(&prepared, &args.root, score, command_started)
                         .map_err(report)?;
-                    println!("{output}");
+                    let runtime_limit = score.runtime_limit_seconds.unwrap_or(
+                        prepared
+                            .config
+                            .limits()
+                            .max_attempt_runtime()
+                            .as_secs()
+                            .min(InferenceLimits::MAX_RUNTIME.as_secs()),
+                    );
+                    let runtime_duration = validate_inference_runtime_cap(
+                        runtime_limit,
+                        prepared.config.limits().max_attempt_runtime().as_secs(),
+                    )
+                    .map_err(report)?;
+                    let mut stdout = std::io::stdout();
+                    write_score_validation_output(
+                        &output,
+                        command_started,
+                        runtime_duration,
+                        _generation_lineage_lock,
+                        _launch_lock,
+                        &mut stdout,
+                    )
+                    .map_err(report)?;
                     Ok(())
                 }
                 CommandKind::Stop => unreachable!(),
@@ -2007,16 +2028,24 @@ fn score_validation(
     if contexts.len() != 12 {
         return Err("Objective A v4 validation split must contain exactly twelve examples".into());
     }
-    let expected_validation_strata: std::collections::BTreeMap<_, _> = (4..=5)
-        .flat_map(|template| {
-            (1..=3).flat_map(move |digits| {
-                [false, true].map(move |is_even| ((template, digits, is_even), 1usize))
-            })
-        })
-        .collect();
+    let expected_validation_strata: std::collections::BTreeMap<_, _> = [
+        ((4, 1, true), 1),
+        ((4, 2, true), 1),
+        ((4, 2, false), 1),
+        ((4, 3, true), 1),
+        ((4, 3, false), 2),
+        ((5, 1, false), 1),
+        ((5, 2, true), 1),
+        ((5, 2, false), 1),
+        ((5, 3, true), 2),
+        ((5, 3, false), 1),
+    ]
+    .into_iter()
+    .collect();
     if validation_strata != expected_validation_strata {
         return Err(
-            "validation split must contain exactly each held-out template × digit-length × class stratum".into(),
+            "validation split differs from the frozen template × digit-length × class quotas"
+                .into(),
         );
     }
     let remaining = remaining_runtime(command_started, runtime_duration)?;
@@ -2156,6 +2185,28 @@ fn score_validation(
             "runtime_limit_seconds": runtime_limit,
         }
     }))
+}
+
+fn write_score_validation_output(
+    output: &Value,
+    command_started: std::time::Instant,
+    runtime_duration: Duration,
+    generation_lineage_lock: Option<InferenceLineageLock>,
+    launch_lock: Option<LaunchLock>,
+    stdout: &mut impl Write,
+) -> CliResult<()> {
+    let output = serde_json::to_string(output)
+        .map_err(|error| format!("validation scoring JSON: {error}"))?;
+    if command_started.elapsed() > runtime_duration {
+        return Err("CLI validation scoring exceeded its runtime limit".into());
+    }
+    // Output may block on its consumer. Release every admission lock before
+    // the first write so stdout backpressure cannot retain experiment ownership.
+    drop(generation_lineage_lock);
+    drop(launch_lock);
+    writeln!(stdout, "{output}")
+        .and_then(|()| stdout.flush())
+        .map_err(|error| format!("validation scoring output: {error}"))
 }
 
 fn check_root_state(root: &Path, prepared: &Prepared, command: CommandKind) -> CliResult<()> {
@@ -3063,7 +3114,7 @@ mod tests {
                 .as_u64()
                 .unwrap() as u32
         );
-        assert_eq!(validation_supervised_tokens, 191);
+        assert_eq!(validation_supervised_tokens, 194);
         eprintln!(
             "TASK006_I_V4_BASELINE seed=107 validation_examples={validation_examples} completion_token_nll={:.15} greedy_exact_class_tokens={exact_class_tokens}/{validation_examples} full_sequence_token_weighted_cross_entropy={:.15} supervised_tokens={validation_supervised_tokens} forward_work={validation_forward_work} completion_token_ids==even:{};=odd:{}",
             class_token_nll / validation_examples as f64,
@@ -3184,6 +3235,7 @@ mod tests {
             &model,
             &optimizer,
             CheckpointCounters::default(),
+            Tail::Pad,
         )
         .unwrap();
         CheckpointCodec::write_atomic(&root, &snapshot).unwrap();
@@ -3194,6 +3246,7 @@ mod tests {
             prepared.tokenizer.model(),
         )
         .unwrap();
+        assert!(matches!(checkpoint.tail_policy, Tail::Pad));
         let task_index_bytes = fs::read(dataset_root.join("task-index.json")).unwrap();
         let task_index: Value = serde_json::from_slice(&task_index_bytes).unwrap();
         let task_index_sha256 = hex(&Sha256::digest(&task_index_bytes));
@@ -3543,6 +3596,65 @@ mod tests {
         assert!(acquire_generation_lineage_lock(&root).is_err());
         assert!(training_status_active(&root).unwrap());
         drop(training);
+    }
+
+    #[test]
+    fn score_validation_releases_all_admission_locks_before_stdout() {
+        struct LockCheckingWriter {
+            root: PathBuf,
+            bytes: Vec<u8>,
+        }
+
+        impl Write for LockCheckingWriter {
+            fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+                let mut locks = Vec::new();
+                for name in [".run.lock", ".inference.lock", ".launch.lock"] {
+                    let lock = AdvisoryLock::acquire(&self.root.join(name)).map_err(|_| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::Other,
+                            format!("{name} remained locked during stdout"),
+                        )
+                    })?;
+                    locks.push(lock);
+                }
+                drop(locks);
+                self.bytes.extend_from_slice(buffer);
+                Ok(buffer.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let scratch = Scratch::new("score-validation-output-locks");
+        let root = scratch.0.join("artifacts");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let launch_lock = Some(acquire_launch_lock(&root).unwrap());
+        let lineage_lock = Some(acquire_generation_lineage_lock(&root).unwrap());
+        let mut writer = LockCheckingWriter {
+            root: root.clone(),
+            bytes: Vec::new(),
+        };
+
+        write_score_validation_output(
+            &json!({"status":"scored"}),
+            std::time::Instant::now(),
+            Duration::from_secs(1),
+            lineage_lock,
+            launch_lock,
+            &mut writer,
+        )
+        .unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&writer.bytes).unwrap(),
+            json!({"status":"scored"})
+        );
+        assert!(!live_run_lock(&root).unwrap());
+        assert!(!live_inference_lock(&root).unwrap());
+        assert!(AdvisoryLock::acquire(&root.join(".launch.lock")).is_ok());
     }
 
     #[test]

@@ -1,1 +1,1 @@
-parity2 n=115 case }=odd
+parity2 n=181 case [=odd

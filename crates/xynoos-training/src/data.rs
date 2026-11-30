@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use xynoos_data::{Batch, BatchStream, Split};
+use xynoos_data::{Batch, BatchStream, Split, Tail};
 
 use crate::{Result, TrainingError};
 
@@ -12,6 +12,11 @@ pub trait BatchSource {
     /// Declared dataset role; the trainer rejects held-out sources.
     fn split(&self) -> Split;
     fn order_identity(&self) -> [u8; 32];
+    /// Tail policy encoded in checkpoint metadata. Synthetic in-memory sources
+    /// default to `Drop`; manifest-backed streams expose their configured policy.
+    fn tail_policy(&self) -> Tail {
+        Tail::Drop
+    }
     /// Retained or conservative source-side bytes charged to the data budget.
     fn reserved_memory_bytes(&self) -> Result<usize>;
 
@@ -44,6 +49,10 @@ impl BatchSource for BatchStream<'_> {
         BatchStream::order_identity(self)
     }
 
+    fn tail_policy(&self) -> Tail {
+        BatchStream::tail_policy(self)
+    }
+
     fn reserved_memory_bytes(&self) -> Result<usize> {
         Ok(BatchStream::reserved_memory_bytes(self)?)
     }
@@ -73,6 +82,10 @@ impl<S: BatchSource + ?Sized> BatchSource for &mut S {
 
     fn order_identity(&self) -> [u8; 32] {
         (**self).order_identity()
+    }
+
+    fn tail_policy(&self) -> Tail {
+        (**self).tail_policy()
     }
 
     fn reserved_memory_bytes(&self) -> Result<usize> {

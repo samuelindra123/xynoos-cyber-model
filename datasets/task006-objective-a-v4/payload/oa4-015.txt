@@ -1,1 +1,1 @@
-parity2 97 case 4=odd
+parity2 247 case 7=odd

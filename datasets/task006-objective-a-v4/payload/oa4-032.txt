@@ -1,1 +1,1 @@
-parity2[172] case (=even
+parity2[22] case n=even

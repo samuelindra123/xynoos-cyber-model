@@ -1,1 +1,1 @@
-parity2(252) case ,=even
+parity2(150) case w=even

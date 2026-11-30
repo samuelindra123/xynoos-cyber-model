@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "datasets/task006-objective-a-v4"
 SPLIT_SEED = "task006-objective-a-v4-length-balanced-sha256-group-252900"
-SELECTION_SEED = "task006-objective-a-v4-leading-digit-parity-balanced-select-252900"
+SELECTION_SEED = "task006-objective-a-v4-position-proxy-balanced-select-2600"
 FAMILIES = ("parity",)
 SPLITS = ("train", "validation", "test")
 COUNTS = {"train": 40, "validation": 12, "test": 12}
@@ -39,6 +39,28 @@ TEMPLATE_LENGTH_QUOTAS = {
         6: {1: 1, 2: 1, 3: 1},
         7: {1: 1, 2: 1, 3: 1},
     },
+}
+VALIDATION_CLASS_LENGTH_QUOTAS = {
+    4: {"even": {1: 1, 2: 1, 3: 1}, "odd": {1: 0, 2: 1, 3: 2}},
+    5: {"even": {1: 0, 2: 1, 3: 2}, "odd": {1: 1, 2: 1, 3: 1}},
+}
+TRAIN_LENGTH_ORDER = {
+    0: {"even": (1, 2, 2, 3, 3), "odd": (1, 2, 2, 3, 3)},
+    1: {"even": (2, 3, 2, 2, 3), "odd": (2, 3, 2, 2, 3)},
+    2: {"even": (3, 3, 2, 2, 2), "odd": (3, 3, 2, 2, 2)},
+    3: {"even": (3, 3, 2, 2, 2), "odd": (3, 3, 2, 2, 2)},
+}
+TRAIN_PREFIX_THREE_DIGIT_SLOTS = {
+    "even": {2: (True, True), 4: (True, False), 5: (False, True), 6: (False, False)},
+    "odd": {2: (True, True), 4: (True, False), 6: (False, True), 7: (False, False)},
+}
+VALIDATION_TWO_DIGIT_FEATURES = {
+    "even": ((1, False), (0, True)),
+    "odd": ((0, False), (1, True)),
+}
+VALIDATION_THREE_DIGIT_FEATURES = {
+    "even": ((False, True), (False, False), (True, False)),
+    "odd": ((True, True), (True, False), (False, True)),
 }
 
 TEMPLATES = {
@@ -106,6 +128,109 @@ def candidate_inputs(family):
             yield {"integer": number}
 
 
+def digit_root_parity(number):
+    root = 0 if number == 0 else (number - 1) % 9 + 1
+    return root % 2
+
+
+def validation_quota(template_index, target, digit_length):
+    return VALIDATION_CLASS_LENGTH_QUOTAS[template_index][target][digit_length]
+
+
+def class_length_quota(split, template_index, target, digit_length):
+    if split == "validation":
+        return validation_quota(template_index, target, digit_length)
+    return TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
+
+
+def selected_validation_candidates(ranked, digit_length, target, count):
+    if digit_length == 1:
+        chosen = ranked[:count]
+    else:
+        target_parity = int(target == "odd")
+        cells = {}
+        for candidate in ranked:
+            number = candidate[2]["integer"]
+            if digit_length == 2:
+                feature = (
+                    int(str(number)[0]) % 2,
+                    digit_root_parity(number) == target_parity,
+                )
+            else:
+                feature = (
+                    (number // 10) % 10 % 2 == target_parity,
+                    digit_root_parity(number) == target_parity,
+                )
+            cells.setdefault(feature, []).append(candidate)
+        required = (
+            VALIDATION_TWO_DIGIT_FEATURES[target]
+            if digit_length == 2
+            else VALIDATION_THREE_DIGIT_FEATURES[target]
+        )
+        chosen = []
+        for feature in required:
+            if not cells.get(feature):
+                raise ValueError(
+                    f"validation lacks a balanced {digit_length}-digit shortcut-control stratum"
+                )
+            chosen.append(cells[feature][0])
+        if len(chosen) != count:
+            raise ValueError("validation feature strata do not match the class quota")
+    if len(chosen) != count:
+        raise ValueError(f"validation lacks its {digit_length}-digit class quota")
+    return chosen
+
+
+def selected_train_candidates(ranked, digit_length, target, count):
+    if digit_length == 2:
+        target_parity = int(target == "odd")
+        matching = [
+            candidate for candidate in ranked
+            if digit_root_parity(candidate[2]["integer"]) == target_parity
+        ]
+        mismatching = [candidate for candidate in ranked if candidate not in matching]
+        if count < 3 or not matching or not mismatching:
+            raise ValueError("training prefix lacks a balanced two-digit digital-root control")
+        ordered = [matching[0], None, mismatching[0]]
+        selected_ids = {matching[0][1], mismatching[0][1]}
+        remainder = [candidate for candidate in ranked if candidate[1] not in selected_ids]
+        for index in range(count):
+            if index >= len(ordered):
+                ordered.append(None)
+            if ordered[index] is None:
+                ordered[index] = remainder.pop(0)
+        if len(ordered) < count:
+            raise ValueError("training split lacks its required two-digit rows")
+        return ordered[:count]
+    if digit_length != 3:
+        if len(ranked) < count:
+            raise ValueError("training split lacks its required digit-length rows")
+        return ranked[:count]
+
+    target_parity = int(target == "odd")
+    feature_cells = {}
+    for candidate in ranked:
+        number = candidate[2]["integer"]
+        feature = ((number // 10) % 10 % 2 == target_parity, digit_root_parity(number) == target_parity)
+        feature_cells.setdefault(feature, []).append(candidate)
+    slots = [None] * count
+    selected_ids = set()
+    for index, feature in TRAIN_PREFIX_THREE_DIGIT_SLOTS[target].items():
+        candidates = feature_cells.get(feature, [])
+        if not candidates:
+            raise ValueError("training prefix lacks a balanced three-digit positional control")
+        slots[index] = candidates[0]
+        selected_ids.add(candidates[0][1])
+    remaining = iter(candidate for candidate in ranked if candidate[1] not in selected_ids)
+    for index, candidate in enumerate(slots):
+        if candidate is None:
+            try:
+                slots[index] = next(remaining)
+            except StopIteration as error:
+                raise ValueError("training split lacks its required three-digit rows") from error
+    return slots
+
+
 def render_candidate(family, inputs, template_index, tag):
     if family != "parity":
         raise ValueError(f"unsupported Objective A v4 family: {family}")
@@ -127,78 +252,88 @@ def select_examples():
             strata.setdefault((digit_length, target, split), []).append(
                 (candidate_rank(group_id), group_id, inputs)
             )
-
-        validation_leading_digit_parity = {}
-        for digit_length in (2, 3):
-            by_leading_parity = {
-                parity: {
-                    target: [
-                        candidate
-                        for candidate in strata.get((digit_length, target, "validation"), [])
-                        if int(str(candidate[2]["integer"])[0]) % 2 == parity
-                    ]
-                    for target in ("even", "odd")
-                }
-                for parity in (0, 1)
-            }
-            selected_parity = max(
-                (0, 1),
-                key=lambda parity: (
-                    min(len(by_leading_parity[parity][target]) for target in ("even", "odd")),
-                    -parity,
-                ),
-            )
-            if min(
-                len(by_leading_parity[selected_parity][target])
-                for target in ("even", "odd")
-            ) < len(TEMPLATE_SPLITS["validation"]):
-                raise ValueError(
-                    f"insufficient validation examples balanced by leading-digit parity for {digit_length}-digit inputs"
-                )
-            validation_leading_digit_parity[digit_length] = selected_parity
-
-        rows_by_template = {
-            (split, template_index): {"even": [], "odd": []}
+        rows_by_template_length = {
+            (split, template_index, target, digit_length): []
             for split in SPLITS
             for template_index in TEMPLATE_SPLITS[split]
+            for target in ("even", "odd")
+            for digit_length in (1, 2, 3)
         }
         for digit_length in (1, 2, 3):
             for target in ("even", "odd"):
                 for split in SPLITS:
                     ranked = sorted(strata.get((digit_length, target, split), []))
-                    if split == "validation" and digit_length in validation_leading_digit_parity:
-                        selected_parity = validation_leading_digit_parity[digit_length]
-                        ranked = [
-                            candidate
-                            for candidate in ranked
-                            if int(str(candidate[2]["integer"])[0]) % 2 == selected_parity
-                        ]
+                    total_quota = sum(
+                        class_length_quota(split, template_index, target, digit_length)
+                        for template_index in TEMPLATE_SPLITS[split]
+                    )
+                    if split == "train":
+                        ranked = selected_train_candidates(
+                            ranked, digit_length, target, total_quota
+                        )
+                    elif split == "validation":
+                        ranked = selected_validation_candidates(
+                            ranked, digit_length, target, total_quota
+                        )
+                    else:
+                        ranked = ranked[:total_quota]
+                    if len(ranked) != total_quota:
+                        raise ValueError(
+                            f"insufficient {family}/{target}/{digit_length}-digit {split} inputs"
+                        )
                     cursor = 0
                     for template_index in TEMPLATE_SPLITS[split]:
-                        quota = TEMPLATE_LENGTH_QUOTAS[split][template_index][digit_length]
+                        quota = class_length_quota(
+                            split, template_index, target, digit_length
+                        )
                         chosen = ranked[cursor : cursor + quota]
                         if len(chosen) != quota:
                             raise ValueError(
                                 f"insufficient {family}/{target}/{digit_length}-digit inputs"
                             )
                         for _, group_id, inputs in chosen:
-                            rows_by_template[(split, template_index)][target].append(
-                                {
-                                    "split": split,
-                                    "family": family,
-                                    "inputs": inputs,
-                                    "target": target,
-                                    "template_index": template_index,
-                                    "integer_decimal_digits": digit_length,
-                                    "duplicate_group_id": group_id,
-                                }
-                            )
+                            rows_by_template_length[
+                                (split, template_index, target, digit_length)
+                            ].append({
+                                "split": split,
+                                "family": family,
+                                "inputs": inputs,
+                                "target": target,
+                                "template_index": template_index,
+                                "integer_decimal_digits": digit_length,
+                                "duplicate_group_id": group_id,
+                            })
                         cursor += quota
 
         for split in SPLITS:
             template_rows = []
             for template_index in TEMPLATE_SPLITS[split]:
-                by_target = rows_by_template[(split, template_index)]
+                by_target = {"even": [], "odd": []}
+                for target in ("even", "odd"):
+                    if split == "train":
+                        lengths = TRAIN_LENGTH_ORDER[template_index][target]
+                    else:
+                        lengths = tuple(
+                            digit_length
+                            for digit_length in (1, 2, 3)
+                            for _ in range(
+                                class_length_quota(
+                                    split, template_index, target, digit_length
+                                )
+                            )
+                        )
+                    for digit_length in lengths:
+                        bucket = rows_by_template_length[
+                            (split, template_index, target, digit_length)
+                        ]
+                        if not bucket:
+                            raise ValueError("template length order exceeds its assigned rows")
+                        by_target[target].append(bucket.pop(0))
+                    if any(
+                        rows_by_template_length[(split, template_index, target, digit_length)]
+                        for digit_length in (1, 2, 3)
+                    ):
+                        raise ValueError("template length order did not consume assigned rows")
                 if len(by_target["even"]) != len(by_target["odd"]):
                     raise ValueError(f"unbalanced answer classes in {split}/{template_index}")
                 local_rows = []
@@ -331,7 +466,7 @@ def build():
                 "schema_version": 1,
                 "document_id": document_id,
                 "source_id": source_id,
-                "source_revision": "3",
+                "source_revision": "4",
                 "payload_path": payload_path,
                 "content_sha256": sha(payload),
                 "byte_length": len(payload),
@@ -367,7 +502,7 @@ def build():
             "schema_version": 1,
             "source_id": source_id,
             "source_reference": "project-authored-objective-a-v4",
-            "source_revision": "3",
+        "source_revision": "4",
             "acquired_utc_date": "2026-11-30",
             "source_sha256": sha(b"".join(payloads[path] for path in sorted(payloads))),
             "license_id": "Apache-2.0",
@@ -395,7 +530,7 @@ def build():
     manifest = {
         "schema_version": 1,
         "dataset_id": identity,
-        "dataset_version": "3",
+        "dataset_version": "4",
         "tokenizer_id": "unassigned",
         "split_algorithm": "sha256-group",
         "split_version": 1,
