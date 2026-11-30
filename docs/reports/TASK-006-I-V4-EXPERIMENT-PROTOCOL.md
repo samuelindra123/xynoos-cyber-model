@@ -1,6 +1,6 @@
 # TASK 006-I — Objective A v4 First-Learning Protocol
 
-**State:** v4 candidate data was revised after independent review found a tag-category shortcut. The deterministic corpus and audit now bind same-category tags to both opposite-label prefix pairs and record feature-lookup controls. The new unchanged-weight baseline and numeric NLL threshold are pending exact-head hosted CI; no optimizer update or training dispatch has occurred. Independent v4 source review, exact hosted workload qualification, private recovery, engine owner acceptance, immutable source/config binding, and run-specific authorization remain pending.
+**State:** v4 candidate data was revised after independent review found a tag-category shortcut. The deterministic corpus, feature-lookup audit, unchanged-weight baseline, and numeric NLL threshold passed source/data/threshold review at `2d6fcf0`; Foundation CI run [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed all 214 checks in debug and release at that head. The docs-only candidate head `d6588a6` passed [run 46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894). No optimizer update or training dispatch has occurred. Full workload qualification, private recovery, engine owner acceptance, immutable source/config binding, and run-specific authorization remain pending.
 
 ## Objective and evidence boundary
 
@@ -72,9 +72,9 @@ The journal arithmetic leaves `52,937,044` units below the `5.9B` lineage cap fo
 
 ## Remaining gates and disposition
 
-- Independent review of v4 data, native scorer, frozen threshold, checkpoint-tail compatibility, workflow caps, and work arithmetic; no human dataset review has occurred.
+- Independent source/data/threshold review and exact-head Foundation CI are complete for the frozen v4 baseline and threshold; no human dataset review has occurred.
 - Clean source SHA and immutable config bytes/digests, dataset/tokenizer bindings, and a run-bundle attestation.
-- Exact-head hosted tests and bounded provider workload/recovery evidence; no optimizer-update rehearsal is authorized.
+- Three bounded candidate-provider measurements of the complete training workload, plus deterministic resource/recovery evidence; the actual Objective A v4 optimizer-update rehearsal is not authorized.
 - Private off-host checkpoint destination and synthetic upload/download integrity and recovery exercise; no compatible authorized destination has been identified.
 - Dispatchable default-branch workflow with externally bound source SHA and config digest; the current workflow is on a candidate branch.
 - Engine owner acceptance and separate explicit authorization naming this exact experiment bundle and provider.
