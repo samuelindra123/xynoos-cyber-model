@@ -1,1 +1,1 @@
-parity2[192] case r=even
+parity2[192] case v=even

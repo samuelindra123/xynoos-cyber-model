@@ -72,9 +72,9 @@ VALIDATION_TWO_DIGIT_FEATURES = {
     "even": ((1, False), (0, True)),
     "odd": ((0, False), (1, True)),
 }
-VALIDATION_THREE_DIGIT_FEATURES = {
-    "even": ((False, True), (False, False), (True, False)),
-    "odd": ((True, True), (True, False), (False, True)),
+VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE = {
+    4: {"even": (116,), "odd": (113, 155)},
+    5: {"even": (194, 202), "odd": (203,)},
 }
 
 
@@ -174,17 +174,25 @@ def selected_train_candidates(ranked, digit_length, target, count):
 def selected_validation_candidates(ranked, digit_length, target, count):
     if digit_length == 1:
         return ranked[:count]
+    if digit_length == 3:
+        by_number = {item[2]: item for item in ranked}
+        chosen = []
+        for template_index in sorted(TEMPLATE_SPLITS["validation"]):
+            for number in VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE[template_index][target]:
+                item = by_number.get(number)
+                if item is None:
+                    raise ValueError("required prefix-collision input is outside validation")
+                chosen.append(item)
+        if len(chosen) != count:
+            raise ValueError("validation prefix-collision inputs disagree with their class quota")
+        return chosen
     target_parity = int(target == "odd")
     cells = {}
     for item in ranked:
         number = item[2]
-        feature = (
-            (int(str(number)[0]) % 2, digit_root_parity(number) == target_parity)
-            if digit_length == 2
-            else ((number // 10) % 10 % 2 == target_parity, digit_root_parity(number) == target_parity)
-        )
+        feature = (int(str(number)[0]) % 2, digit_root_parity(number) == target_parity)
         cells.setdefault(feature, []).append(item)
-    features = VALIDATION_TWO_DIGIT_FEATURES[target] if digit_length == 2 else VALIDATION_THREE_DIGIT_FEATURES[target]
+    features = VALIDATION_TWO_DIGIT_FEATURES[target]
     chosen = []
     for feature in features:
         if not cells.get(feature):
@@ -850,6 +858,42 @@ def build():
     )
     if three_digit_middle_match != 3:
         raise ValueError("three-digit validation must balance middle-digit parity")
+    validation_three_digit_rows = [
+        task
+        for task in examples
+        if task["split"] == "validation" and task["operand_decimal_digits"] == 3
+    ]
+    validation_prefix_classes = Counter(
+        (int(str(task["inputs"]["integer"])[:2]), task["target"])
+        for task in validation_three_digit_rows
+    )
+    validation_three_digit_prefix_max_accuracy = sum(
+        max(
+            validation_prefix_classes[(prefix, "even")],
+            validation_prefix_classes[(prefix, "odd")],
+        )
+        for prefix in {int(str(task["inputs"]["integer"])[:2]) for task in validation_three_digit_rows}
+    )
+    if validation_three_digit_prefix_max_accuracy != 4:
+        raise ValueError("validation must contain two conflicting three-digit tens-prefix pairs")
+    expected_validation_numbers = {
+        template_index: {
+            target: set(VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE[template_index][target])
+            for target in ("even", "odd")
+        }
+        for template_index in sorted(TEMPLATE_SPLITS["validation"])
+    }
+    for template_index, classes in expected_validation_numbers.items():
+        observed = {
+            target: {
+                task["inputs"]["integer"]
+                for task in validation_three_digit_rows
+                if task["template_index"] == template_index and task["target"] == target
+            }
+            for target in ("even", "odd")
+        }
+        if observed != classes:
+            raise ValueError("validation prefix-collision examples are not assigned to their frozen templates")
 
     category_counts = Counter(
         (
@@ -1076,6 +1120,7 @@ def build():
         "validation_first_decimal_digit_parity_classifier_max_accuracy": validation_first_digit_parity_accuracy,
         "validation_simple_shortcut_classifier_max_accuracies": validation_shortcut_accuracies,
         "validation_three_digit_middle_digit_parity_accuracy": three_digit_middle_match,
+        "validation_three_digit_tens_prefix_only_max_accuracy": validation_three_digit_prefix_max_accuracy,
         "validation_first_decimal_digit_parity_counts": {
             str(parity): {
                 target: validation_first_digit_parity[(parity, target)]

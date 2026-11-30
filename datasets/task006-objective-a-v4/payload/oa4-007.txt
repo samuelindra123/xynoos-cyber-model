@@ -1,1 +1,1 @@
-parity2 179 case u=odd
+parity2 179 case o=odd

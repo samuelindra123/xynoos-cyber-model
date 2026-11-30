@@ -1,1 +1,1 @@
-parity2:47 case f=odd
+parity2:47 case l=odd

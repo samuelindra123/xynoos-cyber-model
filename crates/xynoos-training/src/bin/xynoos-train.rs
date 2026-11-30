@@ -3114,7 +3114,12 @@ mod tests {
                 .as_u64()
                 .unwrap() as u32
         );
-        assert_eq!(validation_supervised_tokens, 194);
+        assert_eq!(
+            validation_supervised_tokens,
+            audit["supervised_targets_by_split"]["validation"]
+                .as_u64()
+                .unwrap()
+        );
         eprintln!(
             "TASK006_I_V4_BASELINE seed=107 validation_examples={validation_examples} completion_token_nll={:.15} greedy_exact_class_tokens={exact_class_tokens}/{validation_examples} full_sequence_token_weighted_cross_entropy={:.15} supervised_tokens={validation_supervised_tokens} forward_work={validation_forward_work} completion_token_ids==even:{};=odd:{}",
             class_token_nll / validation_examples as f64,
@@ -3610,10 +3615,7 @@ mod tests {
                 let mut locks = Vec::new();
                 for name in [".run.lock", ".inference.lock", ".launch.lock"] {
                     let lock = AdvisoryLock::acquire(&self.root.join(name)).map_err(|_| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("{name} remained locked during stdout"),
-                        )
+                        std::io::Error::other(format!("{name} remained locked during stdout"))
                     })?;
                     locks.push(lock);
                 }

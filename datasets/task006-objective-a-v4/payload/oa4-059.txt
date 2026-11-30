@@ -1,1 +1,1 @@
-P=parity2(51) case z=odd
+P=parity2(51) case f=odd

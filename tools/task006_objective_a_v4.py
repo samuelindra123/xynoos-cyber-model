@@ -58,9 +58,9 @@ VALIDATION_TWO_DIGIT_FEATURES = {
     "even": ((1, False), (0, True)),
     "odd": ((0, False), (1, True)),
 }
-VALIDATION_THREE_DIGIT_FEATURES = {
-    "even": ((False, True), (False, False), (True, False)),
-    "odd": ((True, True), (True, False), (False, True)),
+VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE = {
+    4: {"even": (116,), "odd": (113, 155)},
+    5: {"even": (194, 202), "odd": (203,)},
 }
 
 TEMPLATES = {
@@ -146,27 +146,28 @@ def class_length_quota(split, template_index, target, digit_length):
 def selected_validation_candidates(ranked, digit_length, target, count):
     if digit_length == 1:
         chosen = ranked[:count]
+    elif digit_length == 3:
+        by_number = {candidate[2]["integer"]: candidate for candidate in ranked}
+        chosen = []
+        for template_index in TEMPLATE_SPLITS["validation"]:
+            for number in VALIDATION_THREE_DIGIT_NUMBERS_BY_TEMPLATE[template_index][target]:
+                candidate = by_number.get(number)
+                if candidate is None:
+                    raise ValueError(
+                        f"required prefix-collision validation input {number} is outside its split"
+                    )
+                chosen.append(candidate)
     else:
         target_parity = int(target == "odd")
         cells = {}
         for candidate in ranked:
             number = candidate[2]["integer"]
-            if digit_length == 2:
-                feature = (
-                    int(str(number)[0]) % 2,
-                    digit_root_parity(number) == target_parity,
-                )
-            else:
-                feature = (
-                    (number // 10) % 10 % 2 == target_parity,
-                    digit_root_parity(number) == target_parity,
-                )
+            feature = (
+                int(str(number)[0]) % 2,
+                digit_root_parity(number) == target_parity,
+            )
             cells.setdefault(feature, []).append(candidate)
-        required = (
-            VALIDATION_TWO_DIGIT_FEATURES[target]
-            if digit_length == 2
-            else VALIDATION_THREE_DIGIT_FEATURES[target]
-        )
+        required = VALIDATION_TWO_DIGIT_FEATURES[target]
         chosen = []
         for feature in required:
             if not cells.get(feature):

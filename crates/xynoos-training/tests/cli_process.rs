@@ -233,6 +233,7 @@ fn write_step_zero_control(config_path: &Path, data_root: &Path, artifact_root: 
         &model,
         &optimizer,
         CheckpointCounters::default(),
+        Tail::Pad,
     )
     .unwrap();
     let checkpoint_sha = CheckpointCodec::write_atomic(artifact_root, &snapshot)

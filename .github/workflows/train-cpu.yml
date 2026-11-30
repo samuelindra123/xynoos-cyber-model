@@ -298,7 +298,7 @@ jobs:
                   event = json.loads(line)
                   if event.get("schema_version") != 1 or event.get("experiment_id") != experiment_id:
                       raise SystemExit("invalid structured metrics event")
-                  if event.get("event") == "validation":
+                  if event.get("type") == "validation":
                       validation_events.append(event)
               if metrics.stat().st_size == 0:
                   required_missing.append("nonempty-metrics.jsonl")
@@ -324,6 +324,14 @@ jobs:
                   value = counters.get(name)
                   if not isinstance(value, int) or isinstance(value, bool) or value < 0 or value > maximum:
                       required_missing.append("training-resource-cap-" + name)
+              attempt_runtime = final.get("attempt_runtime_ns")
+              if (
+                  not isinstance(attempt_runtime, int)
+                  or isinstance(attempt_runtime, bool)
+                  or attempt_runtime < 0
+                  or attempt_runtime > limits["max_attempt_runtime_seconds"] * 1_000_000_000
+              ):
+                  required_missing.append("training-resource-cap-attempt_runtime_ns")
               if counters.get("validation_supervised_tokens", 0) <= 0:
                   required_missing.append("final-validation-supervised-tokens")
               if len(validation_events) != 1:
@@ -395,7 +403,7 @@ jobs:
                               row.get("predicted_token_id") == row.get("expected_token_id")
                               for row in three_digit_rows
                           )
-                          if score_nll > 5.176543688688148 or score_accuracy < 10 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 5 for template in ("4", "5")) or len(three_digit_rows) != 6 or three_digit_correct < 4:
+                          if score_nll > 5.168984311857844 or score_accuracy < 11 / 12 or any(per_template.get(template, {}).get("examples") != 6 or per_template.get(template, {}).get("correct", 0) < 5 for template in ("4", "5")) or len(three_digit_rows) != 6 or three_digit_correct < 5:
                               required_missing.append("predeclared-learning-criteria")
                       resources = score_json.get("resources", {})
                       if resources.get("inference_work_bound_units", 600000001) > 600000000 or resources.get("owned_memory_peak_bound_bytes", 64 * 1024 * 1024 + 1) > 64 * 1024 * 1024:

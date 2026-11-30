@@ -1,1 +1,1 @@
-parity2(9) case y=odd
+parity2(9) case g=odd
