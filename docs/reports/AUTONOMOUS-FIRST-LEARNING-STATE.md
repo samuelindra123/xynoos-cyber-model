@@ -10,7 +10,7 @@
 ## Verified evidence
 
 - TASK 006-H2 checkpoint acceptance passed independent review at `58cfa47498adffdfb2b0991982d043e3c56e2338` with exact Foundation CI [46278258477](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46278258477). Journal runtime-overrun correction passed separate review and exact CI at `b6c435e88cc416ca3fb0d2af725efdd0f1782724`.
-- Objective A v4 source/data/threshold review passed at `2d6fcf0`. Exact Foundation CI [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed 214 checks in debug and release; docs-only head `d6588a6` passed [46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894). This branch corrects the protocol's prior stale pending status; CI for the corrected head is pending.
+- Objective A v4 source/data/threshold review passed at `2d6fcf0`. Exact Foundation CI [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed 214 checks in debug and release; docs-only head `d6588a6` passed [46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894), and corrected protocol/state head `7835dad` passed [46363134129](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363134129).
 - TASK 006-I3 uses a standard-library local inventory tool and 17 synthetic-only tests. It binds source/config/dataset/tokenizer identity and canonical SHA-256 file inventory, anchors traversal/publication to verified directory descriptors, enforces owner-only permissions and byte/entry caps, and rejects transient state, FIFO substitution, and bounded-read violations. Exact Foundation CI [46362401863](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46362401863) and independent review passed at `7b67c51`. No remote transfer or checkpoint restore was claimed.
 - TASK 007 inference candidate and synthetic software-path evidence are in [the qualification report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md). It reports native CPU load/generation with a zero-update synthetic checkpoint. No trained model or optimizer update exists.
 
@@ -32,6 +32,6 @@
 
 ## Next executable actions
 
-1. Verify exact-head Foundation CI for the corrected TASK 006-I protocol status and keep PR #34 and #35 in draft.
+1. Verify exact-head Foundation CI after synchronizing the protocol/status update into the I3 branch; keep PR #34 and #35 in draft.
 2. Continue TASK 006-A engine consolidation and eligible TASK 007 inference verification on reviewable branches.
 3. After the final accepted source/config identities are established, prepare the immutable run bundle, exact dispatch command, and owner-approval statement. Keep training dispatch, private transfer, Colab, paid compute, merge, and release behind their explicit owner authorization gates.
