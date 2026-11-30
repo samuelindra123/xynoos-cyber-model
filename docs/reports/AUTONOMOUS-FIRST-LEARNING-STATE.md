@@ -3,9 +3,11 @@
 **Current milestone:** TASK 006-I3 private-artifact recovery preparation; local synthetic package-integrity controls are implemented, while provider transfer and pilot dispatch remain authorization-gated.
 
 **Implementation branch:** `feat/task-006-i3-checkpoint-transfer-prep`
-**Latest TASK 006-I candidate head:** `d6588a692085d347ad3534547022e760dff91556` (pushed)
+**Latest TASK 006-I3 candidate head:** `eda33915d824258e194b0bef2e070aebd0660e11` (pushed)
+**TASK 006-I candidate head:** `d6588a692085d347ad3534547022e760dff91556` (pushed)
 **Latest independent review:** source/data/threshold PASS at `2d6fcf0cd26de0c54dc7fcdb18ffe53b23e76844`; pilot admission remains held.
 **Draft PR:** [#34 — Objective A v4 first-learning pilot](https://github.com/samuelindra123/xynoos-cyber-model/pull/34), based on `feat/task-007-native-inference`.
+**Draft I3 PR:** [#35 — private checkpoint transfer integrity controls](https://github.com/samuelindra123/xynoos-cyber-model/pull/35), based on the TASK 006-I candidate.
 
 ## Completed evidence
 
@@ -26,11 +28,11 @@
 
 - Authorized: implementation on this branch, deterministic software controls, project-authored synthetic data, commits, pushes, PR updates, and ordinary Foundation CI.
 - Not authorized: merging, main changes, Objective A v4 optimizer updates or dispatch, private artifact transfer, Colab provisioning, paid compute, or release.
-- TASK 006-I pilot admission remains pending exact-head CI/review for the newly frozen threshold and stronger audit metrics, plus full workload timing qualification. Private recovery authorization, owner acceptance, and an immutable run-specific training bundle also remain pending. The candidate `train-cpu.yml` workflow is not present on the default branch and is not yet dispatchable there.
-- TASK 006-I3 adds a standard-library local package inventory tool and synthetic-only tests. It binds source/config/dataset/tokenizer identities and a SHA-256 file inventory, enforces owner-only files and directories, and rejects transient process state. It does not transfer files or prove checkpoint compatibility. Exact-head CI and independent review are pending for this I3 branch.
+- TASK 006-I source/data/threshold review and exact-head Foundation CI are complete. Pilot admission remains pending full workload timing qualification, private recovery authorization, owner acceptance, and an immutable run-specific training bundle. The candidate `train-cpu.yml` workflow is not present on the default branch and is not yet dispatchable there.
+- TASK 006-I3 adds a standard-library local package inventory tool and nine synthetic-only tests. It binds source/config/dataset/tokenizer identities and a SHA-256 file inventory, enforces owner-only files and directories, and rejects transient process state. It does not transfer files or prove checkpoint compatibility. PR #35 exact-head CI and independent review are pending.
 
 ## Next executable actions
 
-1. Complete synthetic I3 controls, get exact-head Foundation CI and independent review, and keep all PRs in draft.
+1. Read exact-head Foundation CI for PR #35 and obtain independent review; keep both PRs in draft.
 2. Continue provider readiness and engine consolidation; do not transfer any artifact without an approved private destination.
 3. Continue native inference verification and prepare the immutable training authorization bundle. No actual experiment optimizer update is authorized.
