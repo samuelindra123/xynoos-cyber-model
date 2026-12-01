@@ -75,11 +75,14 @@ verify that the configuration revision descends from the source revision.
   The state-present/event-missing recovery path with one interrupted update,
   its second checkpoint reload, and its final-checkpoint reservation is
   5,903,882,668 units, already 3,882,668 above the cap. The state-absent
-  interrupted-validation replay path can reach 7,101,654,860 units, exceeding
-  the lineage cap by 1,201,654,860. Under the existing program accounting,
-  including baseline and scoring, that path would reach 8,641,891,420 units,
-  above the 8-billion ceiling by 641,891,420. See the protocol's recovery
-  table. This bundle is not resource-admissible for dispatch under the current
+  interrupted-validation or sidecar-publication replay path can reach
+  7,101,720,396 units, exceeding the lineage cap by 1,201,720,396. Under the
+  existing program accounting, including baseline and scoring, that path
+  would reach 8,641,956,956 units, above the 8-billion ceiling by 641,956,956.
+  A first 90-second hard interruption leaves at most 30 seconds under the
+  120-second lineage runtime cap; a second hard interruption exhausts the
+  remainder and prevents another resume. See the protocol's recovery table.
+  This bundle is not resource-admissible for dispatch under the current
   recovery requirement.
 - Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
   memory peak, and checkpoint publication measurements remain pending.
@@ -171,9 +174,9 @@ revision.
   workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
-- Current work admission for validation interruption before sidecar publication:
-  not satisfied; the state-absent path can require 7,101,654,860 work units
-  and the total program accounting can reach 8,641,891,420, exceeding the
+- Current work admission for validation or sidecar-publication interruption:
+  not satisfied; the state-absent path can require 7,101,720,396 work units
+  and the total program accounting can reach 8,641,956,956, exceeding the
   frozen work and overall program ceilings.
 - Private checkpoint persistence and restore: not authorized; not run.
 - Trained model, learning result, and trained-weight inference: none.
