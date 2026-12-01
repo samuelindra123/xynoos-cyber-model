@@ -55,7 +55,7 @@ jobs:
             datasets/task006-objective-a-v3/manifest.json datasets/task006-objective-a-v3/sources.jsonl datasets/task006-objective-a-v3/documents.jsonl datasets/task006-objective-a-v3/tokenizer-fit.jsonl datasets/task006-objective-a-v3/tokenizer.tsv datasets/task006-objective-a-v3/task-index.json
             datasets/task006-objective-a-v4/manifest.json datasets/task006-objective-a-v4/sources.jsonl datasets/task006-objective-a-v4/documents.jsonl datasets/task006-objective-a-v4/tokenizer-fit.jsonl datasets/task006-objective-a-v4/tokenizer.tsv datasets/task006-objective-a-v4/task-index.json
             task006-objective-a-v4-run.json
-            docs/reports/TASK-006-K-FINALIZATION-RECOVERY.md docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md docs/reports/TASK-006-007-ENGINE-ACCEPTANCE-PACKAGE.md docs/reports/RELEASE-0.1-PREPARATION.md models/xynoos-cyber-0.1/MODEL_CARD.md
+            docs/reports/TASK-006-K-FINALIZATION-RECOVERY.md docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md docs/reports/TASK-006-I-V4-EXPERIMENT-PROTOCOL.md docs/reports/TASK-006-007-ENGINE-ACCEPTANCE-PACKAGE.md docs/reports/RELEASE-0.1-PREPARATION.md models/xynoos-cyber-0.1/MODEL_CARD.md
             tools/task006_objective_a_v2.py tools/task006_objective_a_v2_audit.py tools/fixtures/task006-objective-a-v2-audit.json
             tools/task006_objective_a_v3.py tools/task006_objective_a_v3_audit.py tools/fixtures/task006-objective-a-v3-audit.json
             tools/task006_objective_a_v4.py tools/task006_objective_a_v4_audit.py tools/fixtures/task006-objective-a-v4-audit.json

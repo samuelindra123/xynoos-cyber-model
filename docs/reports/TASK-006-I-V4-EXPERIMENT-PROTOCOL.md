@@ -1,6 +1,6 @@
 # TASK 006-I — Objective A v4 First-Learning Protocol
 
-**State:** v4 candidate data was revised after independent review found a tag-category shortcut. The deterministic corpus, feature-lookup audit, unchanged-weight baseline, and numeric NLL threshold passed source/data/threshold review at `2d6fcf0`; Foundation CI run [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed all 214 checks in debug and release at that head. The docs-only candidate head `d6588a6` passed [run 46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894). No optimizer update or training dispatch has occurred. Full workload qualification, private recovery, engine owner acceptance, immutable source/config binding, and run-specific authorization remain pending.
+**State:** v4 candidate data was revised after independent review found a tag-category shortcut. The deterministic corpus, feature-lookup audit, unchanged-weight baseline, and numeric NLL threshold passed source/data/threshold review at `2d6fcf0`; Foundation CI run [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735) passed all 214 checks in debug and release at that head. The docs-only candidate head `d6588a6` passed [run 46358966894](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358966894). An immutable candidate run bundle is now recorded in [the bundle report](TASK-006-I-V4-EXPERIMENT-BUNDLE.md) and [root-level configuration](../../task006-objective-a-v4-run.json), bound to source `93e1545de3ce5725e48c05f4e740e93c35995d02` and configuration SHA-256 `69508c2313626cbb766ef2f2b77e4c16d00cf834e3542c458e88efed7bf9669d`. Human data/objective review, owner engine acceptance, full workload qualification, private persistence, default-branch workflow availability, and run-specific authorization remain pending. No optimizer update or training dispatch has occurred.
 
 ## Objective and evidence boundary
 
@@ -22,7 +22,7 @@ The unchanged-weight baseline is seed 107 at optimizer step zero. The previous c
 
 The predeclared NLL rule is 90% of baseline; the resulting numeric threshold is `5.169222433925436`. It is frozen before any optimizer update. The same exact-head CI measured the step-zero scorer at `509,742,597` bounded work units and `42,538,860` application-owned bytes in both profiles. Checkpoint size was `10,977,899` bytes. Process `VmHWM` was `53,411,840` bytes in debug and `51,945,472` in release. Debug/release CLI elapsed time was `3,098.14 ms` / `527.90 ms`; model-load time was `493.77 ms` / `27.76 ms`. These are hosted software-control measurements, not a full training-runtime qualification or a laptop-specific performance claim.
 
-The checked-in protocol values below are still candidate settings, not a frozen immutable run bundle. The final clean source SHA, raw configuration-file digest, canonical configuration digest, external source attestation, and dataset/tokenizer bindings must be created after source review and exact-head CI.
+The candidate protocol values below are bound by the tracked run configuration and candidate bundle. Native non-training validation accepted the exact configuration file at the attested source revision; it constructed no model and applied no update. This bundle is not owner-accepted or dispatchable. Regenerate it if an accepted merge changes source ancestry, configuration, dataset/tokenizer, or protocol identities.
 
 ## Candidate configuration
 
@@ -73,10 +73,10 @@ The journal arithmetic leaves `52,937,044` units below the `5.9B` lineage cap fo
 ## Remaining gates and disposition
 
 - Independent source/data/threshold review and exact-head Foundation CI are complete for the frozen v4 baseline and threshold; no human dataset review has occurred.
-- Clean source SHA and immutable config bytes/digests, dataset/tokenizer bindings, and a run-bundle attestation.
+- Owner acceptance of the source and candidate run bundle; if integration changes source ancestry, regenerate and revalidate the bundle. The hosted validation-only workflow preflight remains unavailable until the candidate workflow is accepted into the default branch.
 - Three bounded candidate-provider measurements of the complete training workload, plus deterministic resource/recovery evidence; the actual Objective A v4 optimizer-update rehearsal is not authorized.
 - Private off-host checkpoint destination and synthetic upload/download integrity and recovery exercise; no compatible authorized destination has been identified.
-- Dispatchable default-branch workflow with externally bound source SHA and config digest; the current workflow is on a candidate branch.
+- Default-branch workflow availability and verified private checkpoint persistence. The candidate workflow's training-enabled path currently fails closed until an approved destination and tested persistence/restore path are configured.
 - Engine owner acceptance and separate explicit authorization naming this exact experiment bundle and provider.
 
 No training job was dispatched, no optimizer update was applied to Objective A v4, no private artifact was transferred, and no trained model artifact exists. Until every gate passes, this protocol is preparation evidence only.

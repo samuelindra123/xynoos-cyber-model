@@ -1,6 +1,6 @@
 # TASK 006-D1 — Objective A v4 Dataset Audit
 
-**State:** synthetic dataset v4 candidate. Independent review of this revision, human quality review, engine acceptance, resource qualification, private recovery, and experiment admission remain pending. No optimizer update was performed.
+**State:** synthetic dataset v4 candidate. Its corpus integrity, leakage, source/data, and threshold review passed; the independent review was recorded at `2d6fcf0` with exact-head Foundation CI [46358614735](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46358614735). Human quality review and owner acceptance, engine acceptance, full workload qualification, private recovery, and experiment admission remain pending. No optimizer update was performed.
 
 ## Dataset identity
 
