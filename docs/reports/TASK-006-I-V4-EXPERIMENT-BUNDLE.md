@@ -24,8 +24,8 @@ checkout path before any optimizer update is permitted.
 | Experiment ID | xynoos-cyber-0.1-objective-a-v4-first-001 |
 | Model ID | xynoos-cyber-0.1 |
 | Candidate source revision | 93e1545de3ce5725e48c05f4e740e93c35995d02 |
-| Configuration path | datasets/task006-objective-a-v4-run.json |
-| Configuration file SHA-256 | aca37d1bb99cc3ce8022c0290908616fd3006ac74d4fa484f86308be3e50b388 |
+| Configuration path | task006-objective-a-v4-run.json |
+| Configuration file SHA-256 | 69508c2313626cbb766ef2f2b77e4c16d00cf834e3542c458e88efed7bf9669d |
 | Native run-configuration SHA-256 | 95d00e2fa86b101030b40f94569a7e66da99038ababde18b24acbbb786c7ba3d |
 | Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
 | Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
@@ -102,7 +102,7 @@ cybersecurity knowledge, broad language ability, or generalization.
 The native CLI supports resume from an intact artifact root. After restoring
 and verifying that complete root, its continuation command is:
 
-    xynoos-train resume --config datasets/task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>
+    xynoos-train resume --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>
 
 The path placeholder cannot be resolved until the owner selects a destination.
 The candidate GitHub workflow currently uses a per-run ephemeral runner root
@@ -145,7 +145,7 @@ workflow availability, approved persistence, all three authorized workload
 measurements, exact source/config/dataset bindings, and separate run-specific
 authorization, the command shape is:
 
-    gh workflow run train-cpu.yml --repo samuelindra123/xynoos-cyber-model --ref main --field config_path=datasets/task006-objective-a-v4-run.json --field source_revision=93e1545de3ce5725e48c05f4e740e93c35995d02 --field config_sha256=aca37d1bb99cc3ce8022c0290908616fd3006ac74d4fa484f86308be3e50b388 --field task_index_sha256=5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e --field authorize_training_run=true
+    gh workflow run train-cpu.yml --repo samuelindra123/xynoos-cyber-model --ref main --field config_path=task006-objective-a-v4-run.json --field source_revision=93e1545de3ce5725e48c05f4e740e93c35995d02 --field config_sha256=69508c2313626cbb766ef2f2b77e4c16d00cf834e3542c458e88efed7bf9669d --field task_index_sha256=5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e --field authorize_training_run=true
 
 This command is prepared only; it has not been run. The source commit must
 remain an ancestor of the workflow/configuration revision. If an eventual
