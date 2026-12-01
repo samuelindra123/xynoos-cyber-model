@@ -255,7 +255,7 @@ jobs:
           TASK_INDEX_SHA: ${{ inputs.task_index_sha256 }}
           SOURCE_SHA: ${{ inputs.source_revision }}
           CONFIG_SHA256: ${{ inputs.config_sha256 }}
-          SOURCE_WORKSPACE: ${{ github.workspace }}/source
+          CONFIG_WORKSPACE: ${{ github.workspace }}/config-revision
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -268,7 +268,7 @@ jobs:
           import sys
           from pathlib import Path
 
-          sys.path.insert(0, str(Path(os.environ["SOURCE_WORKSPACE"]) / "tools"))
+          sys.path.insert(0, str(Path(os.environ["CONFIG_WORKSPACE"]) / "tools"))
           from training_workflow_identity import (
               final_validation_uses_run_config,
               native_run_config_sha256,
