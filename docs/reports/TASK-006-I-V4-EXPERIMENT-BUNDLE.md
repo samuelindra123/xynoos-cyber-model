@@ -75,8 +75,9 @@ verify that the configuration revision descends from the source revision.
   The state-present/event-missing recovery path with one interrupted update,
   its second checkpoint reload, and its final-checkpoint reservation is
   5,903,882,668 units, already 3,882,668 above the cap. The state-absent
-  interrupted-validation or sidecar-publication replay path can reach
-  7,101,720,396 units, exceeding the lineage cap by 1,201,720,396. Under the
+  interrupted-validation or sidecar-publication replay path would require
+  7,101,720,396 units in worst-case admission accounting, exceeding the
+  lineage cap by 1,201,720,396. Under the
   existing program accounting, including baseline and scoring, that path
   would reach 8,641,956,956 units, above the 8-billion ceiling by 641,956,956.
   A first 90-second hard interruption leaves at most 30 seconds under the
