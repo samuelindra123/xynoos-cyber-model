@@ -10,8 +10,12 @@ Workflow identity corrections are included through code-bearing candidate
 `2acced5020105312f85375d60a1f99788fdc0e96` in draft PR [PR #37](https://github.com/samuelindra123/xynoos-cyber-model/pull/37); exact-head Foundation CI passed in run
 [46720110800](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46720110800).
 Review identified a workload-arithmetic omission, corrected in this
-documentation update. Exact-head CI and fresh review of the corrected total
-are pending. The code correction is not integrated into PR #36.
+documentation update. If validation is interrupted before the final state
+sidecar is written, resume repeats the validation and prior work remains
+charged. The current v4 limits do not admit that worst-case replay; the runtime
+fails closed, so this candidate cannot claim successful recovery for that
+boundary. Exact-head CI and fresh review of the corrected disposition are
+pending. The code correction is not integrated into PR #36.
 
 ## Defect and correction
 
@@ -40,6 +44,17 @@ binding, and validates source, repository, dataset, tokenizer, and model IDs
 on structured metrics records. This workflow remains candidate-only and is
 absent from the default branch. Training still fails closed until approved
 private checkpoint persistence and recovery are implemented.
+
+For the frozen v4 run configuration, the state-present/event-missing recovery
+path fits its 5.9B lineage cap. The state-absent path after interruption during
+validation can require up to 7,051,323,212 work units with one interrupted
+update, exceeding the cap by 1,151,323,212. Including the established baseline
+and score allowances would exceed the 8B program ceiling. A 90-second
+interrupted attempt also leaves at most 30 seconds under the 120-second
+cumulative runtime cap; replay duration has not been measured. These are
+admission limits for this experiment bundle, not a code path that emits false
+success. Owner direction or a reviewed recovery/configuration revision is
+required before training dispatch.
 
 ## Verification
 
@@ -84,7 +99,9 @@ Objective A v4 experiments and do not constitute training evidence.
 
 ## Gate disposition
 
-- Finalization recovery: implemented and locally verified.
+- Finalization recovery: implemented and locally verified; the frozen v4
+  bundle cannot guarantee recovery after a state-absent validation interruption
+  within its current work/runtime caps.
 - Recovery-code independent review: PASS by a separate Luna reviewer at
   82db033. Final workflow candidate review remains pending after the
   identity-binding and resource-budget corrections.

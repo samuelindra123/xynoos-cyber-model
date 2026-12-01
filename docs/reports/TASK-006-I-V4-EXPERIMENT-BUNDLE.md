@@ -65,14 +65,20 @@ verify that the configuration revision descends from the source revision.
   384 consumed tokens, 1,000,000,000 forward-work units, 4 MiB source bytes,
   and 32 batch positions. The visible public-test split is not scored.
 - Finalization: the TASK 006-K sidecar binds validation to checkpoint and
-  parameter identities; resume recovers incomplete finalization without
-  repeating committed optimizer updates.
+  parameter identities; resume never repeats a committed optimizer update.
+  If interrupted during validation before this sidecar is written, resume
+  starts the validation again from batch zero. The frozen candidate limits do
+  not admit that worst-case recovery; the runtime fails closed.
 - Resource caps: 5,900,000,000 cumulative training-lineage work units,
   64 MiB owned memory, 64 MiB autograd, 4 MiB data, 120 seconds cumulative
   runtime, 90 seconds per attempt, and the existing engine checkpoint cap.
-  The protocol's total analytical envelope, including baseline, scoring, and
-  recovery allowances, is 7,440,236,560 units under the existing 8-billion
-  program ceiling.
+  The state-present/event-missing recovery path with one interrupted update
+  is 5,853,551,020 units. The state-absent interrupted-validation replay path
+  can reach 7,051,323,212 units, exceeding the lineage cap by 1,151,323,212.
+  Under the existing program accounting, including baseline and scoring, that
+  path would reach 8,591,559,772 units, above the 8-billion ceiling. See the
+  protocol's recovery table. This bundle is not resource-admissible for
+  dispatch under the current recovery requirement.
 - Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
   memory peak, and checkpoint publication measurements remain pending.
 
@@ -141,23 +147,19 @@ but the required human quality review of this synthetic task and owner
 acceptance of the data/objective have not been recorded. They are separate
 admission gates and cannot be inferred from the passing corpus audit.
 
-The training workflow is currently absent from the default branch, and the
-private-checkpoint persistence gate is unsatisfied. A validation-only
+The training workflow is currently absent from the default branch, the
+private-checkpoint persistence gate is unsatisfied, and the current resource
+envelope cannot support worst-case final-validation replay. A validation-only
 workflow dispatch was not possible: GitHub's workflow API returned 404 for
 this candidate-only workflow because it is not registered on the default
 branch. The exact config was validated locally by the native CLI against its
-attested source. After owner acceptance, default-branch workflow availability,
-approved persistence, a reviewed change that replaces the fail-closed guard,
-all three authorized workload measurements, exact source/config/dataset
-bindings, and separate run-specific authorization, the command shape is:
-
-    gh workflow run train-cpu.yml --repo samuelindra123/xynoos-cyber-model --ref main --field config_path=task006-objective-a-v4-run.json --field source_revision=93e1545de3ce5725e48c05f4e740e93c35995d02 --field config_sha256=69508c2313626cbb766ef2f2b77e4c16d00cf834e3542c458e88efed7bf9669d --field task_index_sha256=5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e --field authorize_training_run=true
-
-This command is prepared only; it cannot succeed against the current guarded
-workflow and has not been run. The source commit must remain an ancestor of
-the workflow/configuration revision. If an eventual merge strategy changes
-that ancestry or accepted source SHA, this bundle and the command must be
-regenerated.
+attested source. No dispatch command is valid for this bundle. After an
+owner-approved recovery/resource resolution, owner acceptance, default-branch
+workflow availability, approved persistence, three authorized exact-provider
+measurements, and separate run-specific authorization, the bundle and its
+dispatch command must be regenerated with exact source/config/dataset
+bindings. The source commit must remain an ancestor of the workflow/config
+revision.
 
 ## Actual status
 
@@ -167,6 +169,9 @@ regenerated.
   workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
+- Current work admission for validation interruption before sidecar publication:
+  not satisfied; the recovery path exceeds the frozen work and overall program
+  ceilings and is not dispatch-qualified.
 - Private checkpoint persistence and restore: not authorized; not run.
 - Trained model, learning result, and trained-weight inference: none.
 - First-training dispatch and public release: not authorized; not run.
