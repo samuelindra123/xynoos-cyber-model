@@ -26,9 +26,11 @@ The superseded PR #22 head 2c95414b904e24c9988bab390292aa40bd570a09 is not an an
 | Local recovery package integrity | I3 independent review and exact-head CI [46363805547](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363805547) passed at the I3 candidate. The tool creates and verifies a bounded local SHA-256 manifest; it does not upload or download. | Local controls passed; off-host recovery pending |
 | Consolidated candidate review and CI | Independent source-integration review passed at ef96fd1. Reviewer confirmation of the docs-only delta passed at fcb35f1. Exact-head Foundation CI [46376286440](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46376286440) passed at fcb35f1. The final state refresh is documentation only and receives its own exact-head CI. | Source and docs review passed; exact-head CI passed at fcb35f1 |
 
+TASK 006-K finalization recovery is implemented at code source commit 82db033cf09620fec8815fec5d21315d33aa97ea and proposed in draft [PR #37](https://github.com/samuelindra123/xynoos-cyber-model/pull/37). Process-synchronized recovery and work-exhaustion controls pass. A separate Luna review passed and exact-head Foundation CI passed at that source revision in [run 46706843220](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46706843220). The correction is not yet integrated into this acceptance candidate. See [the TASK 006-K recovery report](TASK-006-K-FINALIZATION-RECOVERY.md).
+
 The candidate preserves the CPU reference and native inference implementation. The synthetic checkpoint is random-initialized at step zero; it is not a trained model. No cybersecurity capability, generalization, or learned behavior is claimed. Foundation CI includes synthetic optimizer trajectories; these are software controls, not Objective A v4 experiment runs.
 
-One recovery boundary remains open: if the process stops after the final scheduled update checkpoint but before its final validation event, a resumed run can report schedule completion without that validation event. The candidate workflow rejects that result as an unsuccessful experiment. No learning acceptance may be inferred from the checkpoint alone; finalization recovery has not been qualified.
+The final-checkpoint-before-validation recovery boundary is addressed in PR #37, but is not yet accepted into this candidate. The previous candidate workflow rejected a run without its final validation event; the correction adds checkpoint- and parameter-bound recovery, duplicate protection, and resource accounting. No learning acceptance may be inferred from the checkpoint alone.
 
 ## Frozen pilot evidence and resource limits
 
@@ -40,18 +42,17 @@ The zero-update scorer used 509,742,597 work units, 42,538,860 owned-memory byte
 
 ## Explicitly open gates
 
-1. Final exact-head Foundation CI for the current documentation-only progress update; source and documentation review and CI at fcb35f1 are complete.
+1. Owner authorization to integrate PR #37 into the consolidated candidate; K source review and exact-head Foundation CI have passed at source revision 82db033.
 2. Owner acceptance of the engine and authorization to merge the candidate into main.
 3. An owner-selected private artifact destination, access/retention scope, and authorization for one synthetic transfer interruption/restore/cleanup exercise. No model weights may be uploaded to public GitHub.
 4. Authorization for the three bounded workload-qualification runs that include Objective A optimizer updates, as required by the current compute policy.
-5. Resolve or explicitly disposition the final-validation resume boundary before first-training dispatch.
-6. After engine and recovery gates pass, explicit authorization for the exact immutable first-training bundle and dispatch. The candidate train-cpu.yml is not present on main and has not been dispatched.
+5. After engine, workload, and persistence gates pass, the immutable first-training bundle must bind the accepted source/config/dataset identities and receive explicit run-specific authorization. The candidate train-cpu.yml is not present on main and has not been dispatched.
 
 Colab provisioning, paid compute, external data, private artifact transfer, main modification, model release, and actual first-training dispatch have not occurred.
 
 ## Acceptance state
 
 - **ENGINE IMPLEMENTED:** yes, on the candidate branch.
-- **ENGINE INDEPENDENTLY REVIEWED:** milestone-level reviews passed; source integration passed at ef96fd1 and the documentation delta passed at fcb35f1.
-- **ENGINE ELIGIBLE FOR OWNER ACCEPTANCE:** yes, after exact-head CI passes for the final documentation-only state refresh; the final-validation recovery boundary remains explicitly open.
+- **ENGINE INDEPENDENTLY REVIEWED:** baseline milestone reviews passed; source integration passed at ef96fd1 and the documentation delta passed at fcb35f1. TASK 006-K received a separate Luna review PASS at source revision 82db033.
+- **ENGINE ELIGIBLE FOR OWNER ACCEPTANCE:** not yet; TASK 006-K review and exact-head CI passed at source revision 82db033, but PR #37 is not integrated and the reconciled PR #36 head has not been reviewed or CI-qualified.
 - **ENGINE OWNER ACCEPTED:** no.

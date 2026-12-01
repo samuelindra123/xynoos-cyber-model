@@ -1,0 +1,68 @@
+# XYNOOS Cyber 0.1 — Experimental Release Preparation
+
+## Current disposition
+
+Release preparation is documentation-only. No Objective A v4 training has
+run, no trained checkpoint exists, trained-weight inference is unqualified,
+and no release is authorized. Do not tag, publish a release, or distribute
+weights from this candidate.
+
+The model identifier xynoos-cyber-0.1 and experimental 0.x classification
+match [the model versioning policy](../MODEL_VERSIONING.md). Proposed Git tag
+v0.1.0 is consistent with an experimental 0.1 generation but remains
+uncreated. It does not assert capability or publication.
+
+## Prepared material
+
+- [Pre-release model card](../../models/xynoos-cyber-0.1/MODEL_CARD.md) records
+  the architecture, proposed data and training protocol, predeclared criteria,
+  current limitations, and licensing status without presenting baseline
+  values as learned results.
+- [Objective A v4 protocol](TASK-006-I-V4-EXPERIMENT-PROTOCOL.md) contains the
+  synthetic-task rationale, dataset/tokenizer identity, candidate schedule,
+  metric definitions, thresholds, and resource arithmetic.
+- [Native inference report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md)
+  documents software-path behavior using a synthetic zero-update checkpoint.
+- The native project CLI supports checkpoint inspection and inference. An
+  inference-only export format is not implemented; a training checkpoint is
+  the actual native artifact format and includes optimizer state.
+- Source code is licensed under Apache-2.0. Model-weight, dataset, and any
+  generated artifact licensing require separate review.
+
+## Release gates still open
+
+- Owner acceptance and integration of the engine candidate, including TASK
+  006-K exact-head review and Foundation CI.
+- Three exact-provider workload measurements that include Objective A v4
+  optimizer updates; those runs require explicit authorization.
+- An owner-selected private persistence destination and authorization for a
+  synthetic interrupted-transfer, restore, and cleanup exercise.
+- A dispatchable workflow on the default branch and verified private
+  checkpoint persistence. The candidate workflow uploads bounded logs and
+  reports only; it does not persist model checkpoints off the runner.
+- Explicit authorization for the exact accepted source, immutable run bundle,
+  provider, and training dispatch.
+- A genuine completed run that meets every frozen learning and resource
+  criterion, followed by trained-weight native inference qualification.
+- Artifact checksum, data provenance and rights review, weight-license
+  decision, reproduction instructions, resource measurements, and explicit
+  publication authorization.
+
+## Artifact and release record
+
+| Item | Status |
+|---|---|
+| Model identifier | xynoos-cyber-0.1 |
+| Model version | Experimental 0.1 |
+| Proposed tag | v0.1.0; not created |
+| Trained checkpoint | Does not exist |
+| Inference-only artifact | Not implemented |
+| SHA-256 manifest | Not applicable until an authorized trained artifact exists |
+| Trained learning metrics | Not measured |
+| Trained-weight inference | Not measured |
+| Release URL | None |
+| Publication approval | Not recorded |
+
+If the run fails or is inconclusive, preserve the negative result privately and
+do not publish a successful-model release. Do not substitute the synthetic
+zero-update control checkpoint.
