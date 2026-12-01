@@ -69,6 +69,7 @@ jobs:
           test -s docs/reports/TASK-003-B-IMPLEMENTATION-REPORT.md
           test -s docs/reports/TASK-004-B-IMPLEMENTATION-REPORT.md
           test -s .github/workflows/ci.yml
+          test -s .github/workflows/train-cpu.yml
           test -s .github/ISSUE_TEMPLATE/bug_report.yml
           test -s .github/ISSUE_TEMPLATE/feature_request.yml
           test -s .github/ISSUE_TEMPLATE/research_proposal.yml

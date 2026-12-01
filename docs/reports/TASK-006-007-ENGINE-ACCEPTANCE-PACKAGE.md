@@ -47,7 +47,7 @@ The zero-update scorer used 509,742,597 work units, 42,538,860 owned-memory byte
 3. An owner-selected private artifact destination, access/retention scope, and authorization for one synthetic transfer interruption/restore/cleanup exercise. No model weights may be uploaded to public GitHub.
 4. Authorization for the three bounded workload-qualification runs that include Objective A optimizer updates, as required by the current compute policy.
 5. Human quality review and owner acceptance of the synthetic Objective A v4 data/objective; software audit is not a substitute.
-6. After engine, workload, data-review, and persistence gates pass, compare the candidate bundle's source revision with the accepted source. Regenerate the bundle if that revision or ancestry changes, then obtain explicit run-specific authorization. The candidate train-cpu.yml is not present on main and has not been dispatched.
+6. After engine, workload, data-review, and persistence gates pass, compare the candidate bundle's source revision with the accepted source. Regenerate the bundle if that revision or ancestry changes, then obtain explicit run-specific authorization. The candidate train-cpu.yml is not present on main, its training-enabled path currently fails closed pending private persistence, and it has not been dispatched.
 
 Colab provisioning, paid compute, external data, private artifact transfer, main modification, model release, and actual first-training dispatch have not occurred.
 

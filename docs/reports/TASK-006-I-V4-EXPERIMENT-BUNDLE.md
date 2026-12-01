@@ -107,11 +107,13 @@ and verifying that complete root, its continuation command is:
 The path placeholder cannot be resolved until the owner selects a destination.
 The candidate GitHub workflow currently uses a per-run ephemeral runner root
 and uploads bounded logs/reports only. It does not persist model checkpoints
-off-runner or restore them on a later runner. No private destination has been
-approved, so the workflow's persistence and resume path is not implemented or
-verified. The run bundle is not dispatchable until the owner selects an
-access-controlled destination, authorizes the synthetic transfer/restore/
-cleanup exercise, and the workflow path is verified.
+off-runner or restore them on a later runner. A fail-closed guard rejects
+`authorize_training_run=true` before checkout or build while private
+persistence is unavailable. No private destination has been approved, so the
+workflow's persistence and resume path is not implemented or verified. The
+run bundle is not dispatchable until the owner selects an access-controlled
+destination, authorizes the synthetic transfer/restore/cleanup exercise, and a
+reviewed workflow change implements and verifies that path.
 
 The workflow's 10-minute job timeout and 240-second process wrapper are
 outer bounds; the configuration's 120/90-second runtime limits govern the
@@ -140,22 +142,29 @@ acceptance of the data/objective have not been recorded. They are separate
 admission gates and cannot be inferred from the passing corpus audit.
 
 The training workflow is currently absent from the default branch, and the
-private-checkpoint persistence gate is unsatisfied. After owner acceptance,
-workflow availability, approved persistence, all three authorized workload
-measurements, exact source/config/dataset bindings, and separate run-specific
-authorization, the command shape is:
+private-checkpoint persistence gate is unsatisfied. A validation-only
+workflow dispatch was not possible: GitHub's workflow API returned 404 for
+this candidate-only workflow because it is not registered on the default
+branch. The exact config was validated locally by the native CLI against its
+attested source. After owner acceptance, default-branch workflow availability,
+approved persistence, a reviewed change that replaces the fail-closed guard,
+all three authorized workload measurements, exact source/config/dataset
+bindings, and separate run-specific authorization, the command shape is:
 
     gh workflow run train-cpu.yml --repo samuelindra123/xynoos-cyber-model --ref main --field config_path=task006-objective-a-v4-run.json --field source_revision=93e1545de3ce5725e48c05f4e740e93c35995d02 --field config_sha256=69508c2313626cbb766ef2f2b77e4c16d00cf834e3542c458e88efed7bf9669d --field task_index_sha256=5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e --field authorize_training_run=true
 
-This command is prepared only; it has not been run. The source commit must
-remain an ancestor of the workflow/configuration revision. If an eventual
-merge strategy changes that ancestry or accepted source SHA, this bundle and
-the command must be regenerated.
+This command is prepared only; it cannot succeed against the current guarded
+workflow and has not been run. The source commit must remain an ancestor of
+the workflow/configuration revision. If an eventual merge strategy changes
+that ancestry or accepted source SHA, this bundle and the command must be
+regenerated.
 
 ## Actual status
 
 - Native config/data/tokenizer validation: passed without model construction or
   optimizer updates.
+- Hosted validation-only workflow preflight: unavailable until the candidate
+  workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
 - Private checkpoint persistence and restore: not authorized; not run.

@@ -46,7 +46,9 @@ uncreated. It does not assert capability or publication.
   synthetic interrupted-transfer, restore, and cleanup exercise.
 - A dispatchable workflow on the default branch and verified private
   checkpoint persistence. The candidate workflow uploads bounded logs and
-  reports only; it does not persist model checkpoints off the runner.
+  reports only; it does not persist model checkpoints off the runner. A
+  fail-closed guard currently rejects training-enabled dispatches until an
+  approved persistence destination and tested restore path exist.
 - Explicit authorization for the exact accepted source, immutable run bundle,
   provider, and training dispatch.
 - A genuine completed run that meets every frozen learning and resource

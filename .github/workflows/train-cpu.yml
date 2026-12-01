@@ -41,6 +41,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Fail closed while private checkpoint persistence is unavailable
+        if: ${{ inputs.authorize_training_run }}
+        shell: bash
+        run: |
+          echo "::error::Training is disabled until an owner-approved private checkpoint destination and tested persistence/restore path are configured."
+          exit 1
+
       - name: Check out the configuration and dataset revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
