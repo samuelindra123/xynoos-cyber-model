@@ -9,13 +9,15 @@ that exact source revision, and exact-head Foundation CI passed in run
 Workflow identity corrections are included through code-bearing candidate
 `2acced5020105312f85375d60a1f99788fdc0e96` in draft PR [PR #37](https://github.com/samuelindra123/xynoos-cyber-model/pull/37); exact-head Foundation CI passed in run
 [46720110800](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46720110800).
-Review identified a workload-arithmetic omission, corrected in this
-documentation update. If validation is interrupted before the final state
-sidecar is written, resume repeats the validation and prior work remains
-charged. The current v4 limits do not admit that worst-case replay; the runtime
-fails closed, so this candidate cannot claim successful recovery for that
-boundary. Exact-head CI and fresh review of the corrected disposition are
-pending. The code correction is not integrated into PR #36.
+Review identified workload-arithmetic omissions, corrected in the resource
+protocol and bundle. If validation is interrupted before the final state
+sidecar is written, resume repeats validation and prior work remains charged.
+The current v4 limits do not admit that worst-case replay; the runtime fails
+closed, so this candidate cannot claim successful recovery for that boundary.
+The corrected arithmetic passed separate review at `2e0c2b4`, and exact-head
+Foundation CI passed in run
+[46728219556](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46728219556).
+The code correction is not integrated into PR #36.
 
 ## Defect and correction
 
@@ -95,8 +97,8 @@ borrows. These were corrected without changing recovery behavior. The final
 recovery-code source head passed Clippy and every Foundation CI step in run
 46706843220. The workflow identity controls passed the local 21-test Python
 suite and exact-head Foundation CI run 46720110800 at code-bearing head
-2acced5. That run preceded this corrected resource table; exact-head CI and
-independent review of the corrected total are pending.
+2acced5. The later resource-accounting correction passed separate review at
+`2e0c2b4` and exact-head Foundation CI run 46728219556.
 
 These software controls use the existing synthetic fixture; they are not
 Objective A v4 experiments and do not constitute training evidence.
@@ -107,11 +109,11 @@ Objective A v4 experiments and do not constitute training evidence.
   bundle cannot guarantee recovery after a state-absent validation interruption
   within its current work/runtime caps.
 - Recovery-code independent review: PASS by a separate Luna reviewer at
-  82db033. Final workflow candidate review remains pending after the
-  identity-binding and resource-budget corrections.
+  82db033. Workflow identity review passed at code-bearing head `2acced5`;
+  resource-accounting review passed at `2e0c2b4`.
 - Recovery-code exact-head Foundation CI: PASS at 82db033 in run 46706843220.
-  Workflow identity CI: PASS at 2acced5 in run 46720110800. Exact-head CI and
-  final review of the corrected resource table are pending.
+  Workflow identity CI: PASS at 2acced5 in run 46720110800. Corrected
+  resource-documentation exact-head CI: PASS at 2e0c2b4 in run 46728219556.
 - Integration into the consolidated candidate: pending owner authorization to
   integrate PR #37 into PR #36, followed by exact-head review and CI.
 - Main modification, Objective A v4 training, private artifact transfer, and
