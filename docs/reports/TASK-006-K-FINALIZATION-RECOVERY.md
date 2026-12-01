@@ -2,16 +2,16 @@
 
 ## Status
 
-The scoped recovery correction is implemented at source commit
+The scoped recovery correction was implemented at source commit
 82db033cf09620fec8815fec5d21315d33aa97ea. A separate Luna review passed at
 that exact source revision, and exact-head Foundation CI passed in run
 [46706843220](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46706843220).
-Draft PR
-[PR #37](https://github.com/samuelindra123/xynoos-cyber-model/pull/37) proposes
-it for the consolidated acceptance candidate. Independent review and
-exact-head CI cover the code source revision; a documentation/config-only
-follow-up will receive its own exact-head check. The correction is not yet
-integrated into PR #36.
+Workflow identity corrections are included through code-bearing candidate
+`2acced5020105312f85375d60a1f99788fdc0e96` in draft PR [PR #37](https://github.com/samuelindra123/xynoos-cyber-model/pull/37); exact-head Foundation CI passed in run
+[46720110800](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46720110800).
+Review identified a workload-arithmetic omission, corrected in this
+documentation update. Exact-head CI and fresh review of the corrected total
+are pending. The code correction is not integrated into PR #36.
 
 ## Defect and correction
 
@@ -33,9 +33,13 @@ fails closed.
 
 The CPU workflow now requires the durable state and matching final event,
 checks their identity against the final checkpoint inspection, and includes
-the bounded state record in the integrity inventory and uploaded reports.
-This workflow remains a candidate-only workflow and is absent from the
-default branch.
+the bounded state record in the integrity inventory and uploaded reports. It
+checks the raw configuration-file digest against native validation output,
+uses the native run-configuration digest for runtime state/report/event
+binding, and validates source, repository, dataset, tokenizer, and model IDs
+on structured metrics records. This workflow remains candidate-only and is
+absent from the default branch. Training still fails closed until approved
+private checkpoint persistence and recovery are implemented.
 
 ## Verification
 
@@ -69,7 +73,11 @@ successful schedule-complete report.
 The first exact-head CI attempt, run 46705601817, failed in Clippy on a
 needless Option reborrow, two argument-count lints, and two redundant test
 borrows. These were corrected without changing recovery behavior. The final
-source head passed Clippy and every Foundation CI step in run 46706843220.
+recovery-code source head passed Clippy and every Foundation CI step in run
+46706843220. The workflow identity controls passed the local 21-test Python
+suite and exact-head Foundation CI run 46720110800 at code-bearing head
+2acced5. That run preceded this corrected resource table; exact-head CI and
+independent review of the corrected total are pending.
 
 These software controls use the existing synthetic fixture; they are not
 Objective A v4 experiments and do not constitute training evidence.
@@ -77,9 +85,13 @@ Objective A v4 experiments and do not constitute training evidence.
 ## Gate disposition
 
 - Finalization recovery: implemented and locally verified.
-- Independent review: PASS by a separate Luna reviewer at 82db033.
-- Exact-head Foundation CI: PASS at 82db033 in run 46706843220.
-- Integration into the consolidated candidate: pending review and owner
-  authorization to merge PR #37 into the candidate branch.
+- Recovery-code independent review: PASS by a separate Luna reviewer at
+  82db033. Final workflow candidate review remains pending after the
+  identity-binding and resource-budget corrections.
+- Recovery-code exact-head Foundation CI: PASS at 82db033 in run 46706843220.
+  Workflow identity CI: PASS at 2acced5 in run 46720110800. Exact-head CI and
+  final review of the corrected resource table are pending.
+- Integration into the consolidated candidate: pending owner authorization to
+  integrate PR #37 into PR #36, followed by exact-head review and CI.
 - Main modification, Objective A v4 training, private artifact transfer, and
   public release: not performed.
