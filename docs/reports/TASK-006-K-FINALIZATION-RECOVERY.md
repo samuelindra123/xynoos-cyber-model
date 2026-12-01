@@ -46,16 +46,17 @@ absent from the default branch. Training still fails closed until approved
 private checkpoint persistence and recovery are implemented.
 
 For the frozen v4 run configuration, the state-present/event-missing recovery
-path with a second maximum checkpoint reload is 5,887,105,452 work units,
-leaving 12,894,548 under its 5.9B lineage cap. The state-absent path after
-interruption during validation can require up to 7,084,877,644 work units with
-one interrupted update, exceeding the cap by 1,184,877,644. Including the
-established baseline and score allowances would reach 8,625,114,204, above
-the 8B program ceiling. A 90-second interrupted attempt also leaves at most
-30 seconds under the 120-second cumulative runtime cap; replay duration has
-not been measured. These are admission limits for this experiment bundle, not
-a code path that emits false success. Owner direction or a reviewed
-recovery/configuration revision is required before training dispatch.
+path with a second maximum checkpoint reload and final-checkpoint reservation
+is 5,903,882,668 work units, 3,882,668 above its 5.9B lineage cap. The
+state-absent path after interruption during validation can require up to
+7,101,654,860 work units with one interrupted update, exceeding the cap by
+1,201,654,860. Including the established baseline and score allowances would
+reach 8,641,891,420, above the 8B program ceiling. A 90-second interrupted
+attempt also leaves at most 30 seconds under the 120-second cumulative runtime
+cap; replay duration has not been measured. These are admission limits for
+this experiment bundle, not a code path that emits false success. Owner
+direction or a reviewed recovery/configuration revision is required before
+training dispatch.
 
 ## Verification
 
