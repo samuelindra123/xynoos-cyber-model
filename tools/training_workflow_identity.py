@@ -31,3 +31,10 @@ def final_validation_uses_run_config(final_validation_state, run_config_sha256):
         isinstance(final_validation_state, dict)
         and final_validation_state.get("config_sha256") == run_config_sha256
     )
+
+
+def matches_run_identity(record, expected_identity):
+    """Check the wrapper identity fields on a structured runtime record."""
+    return isinstance(record, dict) and all(
+        record.get(field) == value for field, value in expected_identity.items()
+    )

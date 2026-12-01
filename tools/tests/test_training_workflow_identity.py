@@ -4,6 +4,7 @@ import unittest
 
 from tools.training_workflow_identity import (
     final_validation_uses_run_config,
+    matches_run_identity,
     native_run_config_sha256,
 )
 
@@ -11,6 +12,15 @@ from tools.training_workflow_identity import (
 SOURCE_SHA = "0123456789abcdef0123456789abcdef01234567"
 RAW_CONFIG_SHA = "a" * 64
 RUN_CONFIG_SHA = "b" * 64
+RUN_IDENTITY = {
+    "repository_id": "samuelindra123/xynoos-cyber-model",
+    "source_sha": SOURCE_SHA,
+    "config_sha256": RUN_CONFIG_SHA,
+    "model_id": "xynoos-cyber-0.1",
+    "dataset_id": "d" * 64,
+    "dataset_sha256": "e" * 64,
+    "tokenizer_sha256": "f" * 64,
+}
 
 
 class TrainingWorkflowIdentityTests(unittest.TestCase):
@@ -47,6 +57,14 @@ class TrainingWorkflowIdentityTests(unittest.TestCase):
             native_run_config_sha256(
                 self.validation_report(), RAW_CONFIG_SHA, "9" * 40
             )
+
+    def test_runtime_record_requires_every_identity_field(self):
+        self.assertTrue(matches_run_identity(RUN_IDENTITY, RUN_IDENTITY))
+        raw_digest_record = {**RUN_IDENTITY, "config_sha256": RAW_CONFIG_SHA}
+        self.assertFalse(matches_run_identity(raw_digest_record, RUN_IDENTITY))
+        missing_tokenizer = dict(RUN_IDENTITY)
+        del missing_tokenizer["tokenizer_sha256"]
+        self.assertFalse(matches_run_identity(missing_tokenizer, RUN_IDENTITY))
 
 
 if __name__ == "__main__":

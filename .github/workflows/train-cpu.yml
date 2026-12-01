@@ -271,6 +271,7 @@ jobs:
           sys.path.insert(0, str(Path(os.environ["CONFIG_WORKSPACE"]) / "tools"))
           from training_workflow_identity import (
               final_validation_uses_run_config,
+              matches_run_identity,
               native_run_config_sha256,
           )
 
@@ -287,6 +288,16 @@ jobs:
           run_config_sha256 = native_run_config_sha256(
               validation_report, os.environ["CONFIG_SHA256"], os.environ["SOURCE_SHA"]
           )
+          config_data = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))
+          expected_run_identity = {
+              "repository_id": config_data.get("repository_id"),
+              "source_sha": os.environ["SOURCE_SHA"],
+              "config_sha256": run_config_sha256,
+              "model_id": "xynoos-cyber-0.1",
+              "dataset_id": config_data.get("dataset_id"),
+              "dataset_sha256": config_data.get("dataset_manifest_sha256"),
+              "tokenizer_sha256": config_data.get("tokenizer_sha256"),
+          }
           required_missing = []
           inspection_data = None
           final = {}
@@ -316,16 +327,16 @@ jobs:
           if metrics.exists():
               for line in metrics.read_text(encoding="utf-8").splitlines():
                   event = json.loads(line)
-                  if event.get("schema_version") != 1 or event.get("experiment_id") != experiment_id:
-                      raise SystemExit("invalid structured metrics event")
+                  if event.get("schema_version") != 1 or event.get("experiment_id") != experiment_id or not matches_run_identity(event, expected_run_identity):
+                      raise SystemExit("invalid structured metrics event identity")
                   if event.get("type") == "validation":
                       validation_events.append(event)
               if metrics.stat().st_size == 0:
                   required_missing.append("nonempty-metrics.jsonl")
           if report.exists():
               final = json.loads(report.read_text(encoding="utf-8"))
-              if final.get("model_id") != "xynoos-cyber-0.1" or final.get("experiment_id") != experiment_id or not final.get("counters"):
-                  raise SystemExit("invalid final report")
+              if final.get("model_id") != "xynoos-cyber-0.1" or final.get("experiment_id") != experiment_id or final.get("repository_id") != config_data.get("repository_id") or final.get("source_sha") != os.environ["SOURCE_SHA"] or final.get("config_sha256") != run_config_sha256 or not final.get("counters"):
+                  raise SystemExit("invalid final report identity")
           final_validation_state = None
           if final_validation_path.exists():
               state_bytes = final_validation_path.read_bytes()
@@ -356,13 +367,10 @@ jobs:
           elif report.exists() and final.get("final_validation") is not None:
               required_missing.append("final-report-references-missing-final-validation-state")
           if os.environ.get("EXECUTION_OUTCOME") == "success":
-              config_data = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))
               expected_updates = config_data["schedule"]["total_updates"]
               limits = config_data["limits"]
               if final.get("stop_reason") != "schedule_complete" or final["counters"].get("completed_updates") != expected_updates:
                   required_missing.append("complete-schedule-final-report")
-              if final.get("config_sha256") != run_config_sha256:
-                  required_missing.append("final-report-run-config-binding")
               counters = final.get("counters", {})
               bounded_counters = (
                   ("cumulative_work", limits["cumulative_work"]),

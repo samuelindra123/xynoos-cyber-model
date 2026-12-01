@@ -61,14 +61,16 @@ Work is reserved conservatively by the existing runtime, not extrapolated from t
 | 14 scheduled updates | 14 × 287,434,548 | 4,024,083,672 |
 | Full final validation | 12 × (100,000,000 + 32) + 32 lookahead | 1,200,000,416 |
 | Step-zero, 14 update checkpoints, and final reservation | 16 × 16 MiB | 268,435,456 |
-| Normal training-lineage journal total | sum above | 5,492,519,544 |
+| Final-validation state publication | maximum sidecar size | 65,536 |
+| Normal training-lineage journal total | sum above, including state publication | 5,492,585,080 |
 | One interrupted update and resume allowance | failed update + interrupted checkpoint reservation + two maximum checkpoint reads + resumed final reservation | 354,543,412 |
-| Normal plus one recovery journal workload |  | 5,847,062,956 |
+| One interrupted finalization recovery allowance | state read + two maximum metrics reads + event republish | 4,325,376 |
+| Normal plus one update and finalization recovery |  | 5,851,453,868 |
 | Training-lineage configured cap | fixed candidate limit | 5,900,000,000 |
 
 The new baseline uses `822,524,224` measured units and fits its `900,000,000` allowance. The step-zero scorer uses `509,742,597` bounded work units and `42,538,860` bounded owned-memory bytes, below the `600,000,000` work and `64 MiB` memory limits. Its debug/release elapsed times are reported above. The candidate full training schedule has not been timed because optimizer updates on this experiment dataset are not authorized; its resource admission remains based on deterministic worst-case work reservations and exact stream bounds. The `5.9B` training-lineage limit, `900M` baseline allowance, `600M` scorer cap, and existing `8B` program ceiling remain unchanged. The conservative analytical envelope is still `5,900,000,000 + 2×20,118,280 + 900,000,000 + 600,000,000 = 7,440,236,560` units, leaving `559,763,440` below the existing `8B` ceiling. This is work admission, not a full provider-time qualification. No accepted engine ceiling is increased.
 
-The journal arithmetic leaves `52,937,044` units below the `5.9B` lineage cap for one bounded replay. It does not guarantee replay completion: a process interruption retains the first attempt's full 90-second runtime reservation, leaving at most 30 seconds under the 120-second cumulative cap. Resume must fail closed if its next attempt cannot fit. This does not establish exact hosted wall time, process RSS, peak owned memory, cancellation, or resumed duration. Exact-provider repetitions perform optimizer updates on this experiment dataset and remain unauthorized; they are not software tests.
+Including the 64 KiB final-validation state publication, one bounded interrupted-finalization recovery (a 64 KiB state read, two reads bounded by the 2 MiB metrics-log cap, and a 64 KiB event republish), and one interrupted update, the deterministic work envelope leaves `48,546,132` units below the `5.9B` lineage cap. It does not guarantee replay completion: a process interruption retains the first attempt's full 90-second runtime reservation, leaving at most 30 seconds under the 120-second cumulative cap. Resume must fail closed if its next attempt cannot fit. This does not establish exact hosted wall time, process RSS, peak owned memory, cancellation, or resumed duration. Exact-provider repetitions perform optimizer updates on this experiment dataset and remain unauthorized; they are not software tests.
 
 ## Remaining gates and disposition
 
