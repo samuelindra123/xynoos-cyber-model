@@ -686,7 +686,7 @@ impl<S: BatchSource> Trainer<S> {
         {
             let finalization = if let Some(state) = self.final_validation.clone() {
                 self.ensure_final_validation_event(&state)
-            } else if let Some(source) = validation.as_deref_mut() {
+            } else if let Some(source) = validation {
                 self.validate_once(source, true)
             } else {
                 Ok(())
@@ -1715,6 +1715,7 @@ fn final_validation_path(root: &Path) -> PathBuf {
     root.join(FINAL_VALIDATION_FILE)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_final_validation_state(
     identity: &RunIdentity,
     config: TrainingConfig,
@@ -1754,6 +1755,7 @@ fn build_final_validation_state(
     Ok(state)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_final_validation_state(
     root: &Path,
     identity: &RunIdentity,
@@ -3721,10 +3723,10 @@ mod tests {
             CheckpointCodec::load(&interrupted_root, &identity, config, &tokenizer).unwrap();
         assert_eq!(final_checkpoint.optimizer_step, 2);
         assert_eq!(
-            parameter_identity_sha256(&duplicate.model()).unwrap(),
+            parameter_identity_sha256(duplicate.model()).unwrap(),
             expected_parameter_digest
         );
-        let recovered_parameter_sha256 = parameter_identity_sha256(&duplicate.model()).unwrap();
+        let recovered_parameter_sha256 = parameter_identity_sha256(duplicate.model()).unwrap();
         drop(duplicate);
 
         for (label, boundary, expect_state, expect_event) in [
