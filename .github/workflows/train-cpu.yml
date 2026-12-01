@@ -255,6 +255,7 @@ jobs:
           TASK_INDEX_SHA: ${{ inputs.task_index_sha256 }}
           SOURCE_SHA: ${{ inputs.source_revision }}
           CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          SOURCE_WORKSPACE: ${{ github.workspace }}/source
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -264,7 +265,14 @@ jobs:
           import os
           import re
           import subprocess
+          import sys
           from pathlib import Path
+
+          sys.path.insert(0, str(Path(os.environ["SOURCE_WORKSPACE"]) / "tools"))
+          from training_workflow_identity import (
+              final_validation_uses_run_config,
+              native_run_config_sha256,
+          )
 
           root = Path(os.environ["ARTIFACT_ROOT"])
           checkpoint = root / "checkpoint.xyckpt"
@@ -275,6 +283,10 @@ jobs:
           metrics = root / "metrics.jsonl"
           process_error = root / "process.stderr"
           validation_score = root / "validation-scoring.json"
+          validation_report = json.loads(Path(os.environ["VALIDATION_PATH"]).read_text(encoding="utf-8"))
+          run_config_sha256 = native_run_config_sha256(
+              validation_report, os.environ["CONFIG_SHA256"], os.environ["SOURCE_SHA"]
+          )
           required_missing = []
           inspection_data = None
           final = {}
@@ -349,6 +361,8 @@ jobs:
               limits = config_data["limits"]
               if final.get("stop_reason") != "schedule_complete" or final["counters"].get("completed_updates") != expected_updates:
                   required_missing.append("complete-schedule-final-report")
+              if final.get("config_sha256") != run_config_sha256:
+                  required_missing.append("final-report-run-config-binding")
               counters = final.get("counters", {})
               bounded_counters = (
                   ("cumulative_work", limits["cumulative_work"]),
@@ -398,7 +412,7 @@ jobs:
                           or final_validation_state.get("experiment_id") != experiment_id
                           or final_validation_state.get("repository_id") != config_data.get("repository_id")
                           or final_validation_state.get("source_sha") != os.environ["SOURCE_SHA"]
-                          or final_validation_state.get("config_sha256") != os.environ["CONFIG_SHA256"]
+                          or not final_validation_uses_run_config(final_validation_state, run_config_sha256)
                           or final_validation_state.get("dataset_id") != config_data.get("dataset_id")
                           or final_validation_state.get("dataset_sha256") != config_data.get("dataset_manifest_sha256")
                           or final_validation_state.get("tokenizer_sha256") != config_data.get("tokenizer_sha256")
@@ -454,7 +468,7 @@ jobs:
                       score_rows = score_json.get("validation", {}).get("per_example")
                       if score_json.get("status") != "scored" or score_json.get("model", {}).get("checkpoint_optimizer_step") != expected_updates:
                           required_missing.append("final-validation-score-identity")
-                      if score_json.get("model", {}).get("source_revision") != os.environ["SOURCE_SHA"] or score_json.get("resources", {}).get("configuration_file_sha256") != os.environ["CONFIG_SHA256"]:
+                      if score_json.get("model", {}).get("source_revision") != os.environ["SOURCE_SHA"] or score_json.get("model", {}).get("configuration_file_sha256") != os.environ["CONFIG_SHA256"] or score_json.get("resources", {}).get("configuration_file_sha256") != os.environ["CONFIG_SHA256"] or score_json.get("model", {}).get("run_configuration_sha256") != run_config_sha256 or score_json.get("resources", {}).get("run_configuration_sha256") != run_config_sha256:
                           required_missing.append("final-validation-source-and-config-binding")
                       if score_json.get("checkpoint", {}).get("sha256") != inspection_data.get("integrity_payload_sha256") or score_json.get("model", {}).get("parameter_sha256") != inspection_data.get("parameter_sha256"):
                           required_missing.append("final-validation-checkpoint-identity")
