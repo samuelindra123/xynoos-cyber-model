@@ -35,6 +35,9 @@ holdout. The proposed first pass uses the first 14 deterministic training
 records and 95 supervised BPE targets. The train-only tokenizer contains 292
 entries.
 
+The data/objective has not received the required human quality review or owner
+acceptance for training admission.
+
 The frozen candidate protocol specifies random initialization with seed 107,
 14 successful native Rust optimizer updates, AdamW with beta values
 0.9/0.999, epsilon 1e-8, weight decay 0.01, linear learning-rate decay from

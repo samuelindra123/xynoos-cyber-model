@@ -2,11 +2,14 @@
 
 No Objective A v4 optimizer update or first-training run has occurred. The
 [Objective A v4 protocol](../docs/reports/TASK-006-I-V4-EXPERIMENT-PROTOCOL.md)
-defines one candidate synthetic learning objective. Its exact run bundle is
-being prepared against a reviewed source revision; it is not dispatchable until
-engine acceptance, three authorized full-workload measurements, approved
-private checkpoint persistence, and exact run-specific owner authorization
-are in place.
+defines one candidate synthetic learning objective. Its canonical candidate
+bundle is in
+[the experiment-bundle record](../docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md)
+and [run configuration](../datasets/task006-objective-a-v4-run.json). It is
+not accepted or dispatchable until the source is owner-accepted, the workflow
+is available on the default branch, three full-workload measurements are
+authorized and completed, private checkpoint persistence is approved and
+verified, and the exact run has owner authorization.
 
 Keep experiments bounded, reproducible, and documented with data provenance,
 source revision, configuration, seeds, evaluation method, and resource use.

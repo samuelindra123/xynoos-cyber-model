@@ -15,6 +15,7 @@
 /models/**/*.gguf
 /models/**/*.ckpt
 /datasets/**
+!/datasets/task006-objective-a-v4-run.json
 !/datasets/README.md
 !/datasets/task006-objective-a-v2/
 !/datasets/task006-objective-a-v2/manifest.json

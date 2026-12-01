@@ -66,6 +66,11 @@ The two controls passed serially in 196.09 seconds. Exhaustion during
 finalization retains charged work and emits no final-validation state or
 successful schedule-complete report.
 
+The first exact-head CI attempt, run 46705601817, failed in Clippy on a
+needless Option reborrow, two argument-count lints, and two redundant test
+borrows. These were corrected without changing recovery behavior. The final
+source head passed Clippy and every Foundation CI step in run 46706843220.
+
 These software controls use the existing synthetic fixture; they are not
 Objective A v4 experiments and do not constitute training evidence.
 

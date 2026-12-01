@@ -21,6 +21,13 @@ uncreated. It does not assert capability or publication.
 - [Objective A v4 protocol](TASK-006-I-V4-EXPERIMENT-PROTOCOL.md) contains the
   synthetic-task rationale, dataset/tokenizer identity, candidate schedule,
   metric definitions, thresholds, and resource arithmetic.
+- [Objective A v4 candidate run bundle](TASK-006-I-V4-EXPERIMENT-BUNDLE.md)
+  and its canonical JSON configuration bind the proposed source, task stream,
+  dataset, tokenizer, optimizer, limits, evaluation, and predeclared criteria.
+  Native non-training validation accepted the exact canonical file and
+  repository-relative data paths without constructing a model or applying
+  updates. The candidate workflow's hosted validation-only preflight is still
+  pending; the bundle remains non-dispatchable pending the listed gates.
 - [Native inference report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md)
   documents software-path behavior using a synthetic zero-update checkpoint.
 - The native project CLI supports checkpoint inspection and inference. An

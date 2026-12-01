@@ -1,0 +1,163 @@
+# TASK 006-I — Objective A v4 Candidate Run Bundle
+
+## Disposition
+
+This is a canonical candidate bundle for the source revision below. It is not
+owner-accepted, dispatch-authorized, or ready to run. A later accepted source
+revision, configuration change, dataset/tokenizer change, or protocol change
+requires a new configuration identity.
+
+The native CLI's non-training validate command returned status valid for the
+exact canonical configuration file below, using its repository-relative data
+paths and source revision 93e1545de3ce5725e48c05f4e740e93c35995d02. That
+command did not construct the Transformer, apply an optimizer update, or
+create a checkpoint. It reported run-configuration digest
+95d00e2fa86b101030b40f94569a7e66da99038ababde18b24acbbb786c7ba3d. The
+configuration file's raw bytes have the separate SHA-256 below. The candidate
+workflow's validation-only preflight is still required to verify the hosted
+checkout path before any optimizer update is permitted.
+
+## Immutable identities
+
+| Field | Value |
+|---|---|
+| Experiment ID | xynoos-cyber-0.1-objective-a-v4-first-001 |
+| Model ID | xynoos-cyber-0.1 |
+| Candidate source revision | 93e1545de3ce5725e48c05f4e740e93c35995d02 |
+| Configuration path | datasets/task006-objective-a-v4-run.json |
+| Configuration file SHA-256 | aca37d1bb99cc3ce8022c0290908616fd3006ac74d4fa484f86308be3e50b388 |
+| Native run-configuration SHA-256 | 95d00e2fa86b101030b40f94569a7e66da99038ababde18b24acbbb786c7ba3d |
+| Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
+| Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
+| Task-index SHA-256, supplied separately at dispatch | 5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e |
+| Tokenizer artifact SHA-256 | b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73 |
+| Tokenizer fit-record SHA-256 | c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f |
+| Training stream order SHA-256 | 9429a212a0bcf92b37cd312eb4e42390badb097aace97920be3a066a6836678a |
+| Validation stream order SHA-256 | 5c18cdc9a893b26a54a390ffa1d524202c3172a447e82023959de5d0981ff63a |
+
+The configuration file is canonical compact JSON with lexicographically
+ordered keys and one trailing newline. Source revision is externally bound,
+so the configuration does not contain its own commit hash. A future workflow
+dispatch must also provide the config-file SHA and task-index SHA, and must
+verify that the configuration revision descends from the source revision.
+
+## Frozen candidate protocol
+
+- Architecture: native decoder-only Transformer, 914,400 parameters, 74
+  tensors, 8 layers, width 96, 4 heads, feed-forward width 256, vocabulary
+  292, maximum model context 128, tied token embedding/output projection.
+- Initialization: native random initialization, seed 107; no pretrained
+  weights.
+- Data order: manifest-backed v4 training stream, B=1 and T=32, BOS/EOS
+  boundaries, padded tail handling, deterministic first 14 training records;
+  the stream digest above binds the complete order.
+- Planned training use: 14 records and 95 supervised BPE targets. The
+  configured consumed/supervised limits are ceilings of 480 each, not claims
+  about actual use.
+- Optimizer: native AdamW, beta1 0.9, beta2 0.999, epsilon 1e-8, weight decay
+  0.01.
+- Schedule: 14 successful optimizer updates, zero warmup, linear decay from
+  1e-3 to 1e-4; maximum attempt count 15 allows one bounded retry.
+- Gradient clipping: global norm 1.0.
+- Checkpointing: step-zero checkpoint, checkpoint every update, and final
+  checkpoint; maximum checkpoint size 16 MiB.
+- Validation: one complete 12-example validation pass at update 14, maximum
+  384 consumed tokens, 1,000,000,000 forward-work units, 4 MiB source bytes,
+  and 32 batch positions. The visible public-test split is not scored.
+- Finalization: the TASK 006-K sidecar binds validation to checkpoint and
+  parameter identities; resume recovers incomplete finalization without
+  repeating committed optimizer updates.
+- Resource caps: 5,900,000,000 cumulative training-lineage work units,
+  64 MiB owned memory, 64 MiB autograd, 4 MiB data, 120 seconds cumulative
+  runtime, 90 seconds per attempt, and the existing engine checkpoint cap.
+  The protocol's total analytical envelope, including baseline, scoring, and
+  recovery allowances, is 7,440,236,560 units under the existing 8-billion
+  program ceiling.
+- Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
+  memory peak, and checkpoint publication measurements remain pending.
+
+## Frozen learning criteria
+
+The compatible primary metric is mean full-vocabulary negative log likelihood
+of the expected one-token completion. The seed-107 unchanged-weight completion
+NLL baseline is 5.743580482139373; the predeclared 90%-of-baseline threshold
+is 5.169222433925436. Secondary full-sequence token-weighted CE baseline is
+5.754247577373798 over 195 validation targets; it is not substituted for the
+completion metric.
+
+Acceptance additionally requires at least 11/12 legal-token greedy
+predictions, at least 5/6 within each held-out template, at least 5/6 of
+three-digit examples, finite parameters and loss, changed parameter and
+AdamW-moment identities, exactly 14 completed updates, intact identity-bound
+checkpoint evidence, and compliance with every limit. Thresholds may not be
+changed after observing a run. A failed or inconclusive run is preserved as
+such; an additional attempt needs separate authorization.
+
+The validation set is small and the public test is visible. This objective
+only measures the predeclared synthetic parity task; it does not establish
+cybersecurity knowledge, broad language ability, or generalization.
+
+## Persistence, recovery, cancellation, and retention
+
+The native CLI supports resume from an intact artifact root. After restoring
+and verifying that complete root, its continuation command is:
+
+    xynoos-train resume --config datasets/task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>
+
+The path placeholder cannot be resolved until the owner selects a destination.
+The candidate GitHub workflow currently uses a per-run ephemeral runner root
+and uploads bounded logs/reports only. It does not persist model checkpoints
+off-runner or restore them on a later runner. No private destination has been
+approved, so the workflow's persistence and resume path is not implemented or
+verified. The run bundle is not dispatchable until the owner selects an
+access-controlled destination, authorizes the synthetic transfer/restore/
+cleanup exercise, and the workflow path is verified.
+
+The workflow's 10-minute job timeout and 240-second process wrapper are
+outer bounds; the configuration's 120/90-second runtime limits govern the
+training lineage. GitHub Actions cancellation and the workflow's TERM path
+have not been exercised with private persistence, so survival and artifact
+retention after cancellation are not established. Any restored checkpoint
+must be verified against its SHA-256 manifest and lineage identity. Private
+optimizer checkpoints and journals must not be uploaded to public GitHub
+Actions artifacts.
+
+No remote checkpoint retention period or cleanup process is authorized yet.
+The owner must select the destination, permitted readers, retention period,
+backup rule, cleanup owner, and incident/revocation procedure before a
+training run can be admitted.
+
+## Qualification runs and dispatch gate
+
+The required three exact-provider full-workload measurements include real
+Objective A v4 optimizer updates. They are experimental runs, not software
+tests, and have not been authorized or performed. No final-test data may be
+used. Results may not be used to tune or alter this candidate bundle.
+
+The independent source/data/threshold review and software audit are recorded,
+but the required human quality review of this synthetic task and owner
+acceptance of the data/objective have not been recorded. They are separate
+admission gates and cannot be inferred from the passing corpus audit.
+
+The training workflow is currently absent from the default branch, and the
+private-checkpoint persistence gate is unsatisfied. After owner acceptance,
+workflow availability, approved persistence, all three authorized workload
+measurements, exact source/config/dataset bindings, and separate run-specific
+authorization, the command shape is:
+
+    gh workflow run train-cpu.yml --repo samuelindra123/xynoos-cyber-model --ref main --field config_path=datasets/task006-objective-a-v4-run.json --field source_revision=93e1545de3ce5725e48c05f4e740e93c35995d02 --field config_sha256=aca37d1bb99cc3ce8022c0290908616fd3006ac74d4fa484f86308be3e50b388 --field task_index_sha256=5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e --field authorize_training_run=true
+
+This command is prepared only; it has not been run. The source commit must
+remain an ancestor of the workflow/configuration revision. If an eventual
+merge strategy changes that ancestry or accepted source SHA, this bundle and
+the command must be regenerated.
+
+## Actual status
+
+- Native config/data/tokenizer validation: passed without model construction or
+  optimizer updates.
+- Objective A v4 optimizer updates: none.
+- Three provider workload runs: not authorized; not run.
+- Private checkpoint persistence and restore: not authorized; not run.
+- Trained model, learning result, and trained-weight inference: none.
+- First-training dispatch and public release: not authorized; not run.
