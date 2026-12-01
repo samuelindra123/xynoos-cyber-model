@@ -7,6 +7,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use xynoos_autograd::{
     AdamW, CandidateTrainingPolicy, GradientClipMetrics, ResourceLimits,
     WeightedGradientAccumulator,
@@ -27,6 +28,33 @@ use crate::{
 // Cumulative-work accounting uses one work unit per maximum checkpoint byte.
 // This is a conservative, deterministic I/O allowance under the 16 MiB codec cap.
 const CHECKPOINT_IO_WORK: u64 = (16 * 1024 * 1024) as u64;
+const FINAL_VALIDATION_FILE: &str = "final-validation.json";
+const FINAL_VALIDATION_STATE_IO_WORK: u64 = 64 * 1024;
+const METRICS_LOG_BYTES_LIMIT: usize = 2 * 1024 * 1024;
+
+#[cfg(test)]
+fn k_pause_at(boundary: &str) {
+    use std::{io::Read, os::unix::net::UnixStream};
+
+    if std::env::var("XYNOOS_K_INTERRUPT_AT").as_deref() != Ok(boundary) {
+        return;
+    }
+    let path = std::env::var("XYNOOS_K_GATE_SOCKET").expect("K interruption gate socket");
+    let mut stream = UnixStream::connect(path).expect("connect K interruption gate");
+    stream
+        .write_all(boundary.as_bytes())
+        .expect("signal K interruption boundary");
+    stream.flush().expect("flush K interruption boundary");
+    let mut release = [0_u8; 1];
+    stream
+        .read_exact(&mut release)
+        .expect("receive K interruption release");
+    assert_eq!(release, [b'x']);
+    std::process::exit(86);
+}
+
+#[cfg(not(test))]
+fn k_pause_at(_: &str) {}
 
 #[cfg(test)]
 fn h2_interrupt_process_at(boundary: &str) {
@@ -253,6 +281,11 @@ pub struct Trainer<S: BatchSource> {
     ledger_persistent_baseline: usize,
     stop: StopToken,
     log: RunLogWriter<Box<dyn Write>>,
+    final_validation: Option<Value>,
+    checkpoint_sha256: [u8; 32],
+    parameter_sha256: [u8; 32],
+    checkpoint_optimizer_step: u64,
+    final_validation_attempted: bool,
     timings: Timings,
     pending_consumed: u64,
     pending_supervised: u64,
@@ -353,10 +386,18 @@ impl<S: BatchSource> Trainer<S> {
         }
         #[cfg(test)]
         h2_interrupt_process_at("after-journal-initialization");
+        k_pause_at("after-resume-lock");
         let attempt_base_runtime_ns = journal.progress().active_runtime_ns;
         let run_budget = TrainingRunBudget::new(config.memory())?;
         let mut timings = Timings::default();
-        let (model, optimizer, counters, checkpoint_load_time) = if let Some(()) = resume {
+        let (
+            model,
+            optimizer,
+            counters,
+            checkpoint_load_time,
+            checkpoint_sha256,
+            checkpoint_optimizer_step,
+        ) = if let Some(()) = resume {
             let _reservation = run_budget.reserve_phase(MemoryPhase::Resume)?;
             let checkpoint_metadata = fs::symlink_metadata(&checkpoint_path)?;
             if !checkpoint_metadata.is_file()
@@ -401,7 +442,14 @@ impl<S: BatchSource> Trainer<S> {
                 &checkpoint.first_moments,
                 &checkpoint.second_moments,
             )?;
-            (model, optimizer, checkpoint.counters, load_start.elapsed())
+            (
+                model,
+                optimizer,
+                checkpoint.counters,
+                load_start.elapsed(),
+                checkpoint.digest,
+                checkpoint.optimizer_step,
+            )
         } else {
             if source.cursor() != 0 {
                 return Err(TrainingError::InvalidConfiguration);
@@ -419,8 +467,11 @@ impl<S: BatchSource> Trainer<S> {
                 optimizer,
                 CheckpointCounters::default(),
                 Duration::ZERO,
+                [0_u8; 32],
+                0,
             )
         };
+        let parameter_sha256 = parameter_identity_sha256(&model)?;
         timings.initialization.push(started.elapsed());
         if checkpoint_load_time != Duration::ZERO {
             timings.checkpoint_load.push(checkpoint_load_time);
@@ -436,7 +487,7 @@ impl<S: BatchSource> Trainer<S> {
                     .min(u64::MAX as u128) as u64,
             ),
         );
-        let policy = CandidateTrainingPolicy::restore(
+        let mut policy = CandidateTrainingPolicy::restore(
             policy_limits,
             progress.attempted_consumed_tokens,
             progress.attempted_supervised_tokens,
@@ -450,7 +501,40 @@ impl<S: BatchSource> Trainer<S> {
             config.limits().microbatches_per_update(),
         )?;
         let ledger_persistent_baseline = model.parameters().accounted_bytes();
+        let experiment_id = crate::config::experiment_id(&identity, config);
+        let (final_validation, final_validation_bytes) = if resume.is_some() {
+            read_final_validation_state(
+                root,
+                &identity,
+                config,
+                &experiment_id,
+                checkpoint_sha256,
+                parameter_sha256,
+                checkpoint_optimizer_step,
+                counters.checkpoint_sequence,
+                journal.progress(),
+            )?
+        } else {
+            match fs::symlink_metadata(final_validation_path(root)) {
+                Ok(_) => return Err(TrainingError::Checkpoint("lineage_exists_use_resume")),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            (None, 0)
+        };
+        let metrics_path = root.join("metrics.jsonl");
+        let (metric_records, metrics_bytes) = read_metrics_log(&metrics_path, &experiment_id)?;
+        validate_final_validation_metrics(&metric_records, final_validation.as_ref())?;
+        let recovery_read_work = u64::try_from(final_validation_bytes)
+            .ok()
+            .and_then(|bytes| bytes.checked_add(metrics_bytes as u64))
+            .ok_or(TrainingError::ArithmeticOverflow)?;
+        if recovery_read_work != 0 {
+            journal.precharge_auxiliary_work(recovery_read_work)?;
+            policy.charge_auxiliary_work(model.parameters(), recovery_read_work)?;
+        }
         let mut counters = counters;
+        let progress = journal.progress();
         counters.attempted_consumed_tokens = progress.attempted_consumed_tokens;
         counters.attempted_supervised_tokens = progress.attempted_supervised_tokens;
         counters.cumulative_work = progress.cumulative_work;
@@ -458,6 +542,17 @@ impl<S: BatchSource> Trainer<S> {
         counters.attempted_updates = progress.attempted_updates;
         counters.checkpoint_sequence = progress.checkpoint_sequence;
         counters.completed_updates = optimizer.step_count();
+        if let Some(state) = final_validation.as_ref() {
+            let validation_total = state["validation_supervised_tokens_after"]
+                .as_u64()
+                .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+            if counters.validation_supervised_tokens > validation_total {
+                return Err(TrainingError::Checkpoint(
+                    "final_validation_counter_mismatch",
+                ));
+            }
+            counters.validation_supervised_tokens = validation_total;
+        }
         counters.discarded_consumed_tokens = progress
             .attempted_consumed_tokens
             .checked_sub(counters.committed_consumed_tokens)
@@ -467,11 +562,9 @@ impl<S: BatchSource> Trainer<S> {
         if resume.is_none() {
             counters.committed_cursor = 0;
         }
-        let metrics_path = root.join("metrics.jsonl");
         let metrics_file = open_append_file(&metrics_path)?;
         let writer: Box<dyn Write> = Box::new(BufWriter::new(metrics_file));
-        let mut log = RunLogWriter::new(writer, &identity, config);
-        let experiment_id = crate::config::experiment_id(&identity, config);
+        let log = RunLogWriter::new(writer, &identity, config);
         RunHandoff::for_run(
             &identity,
             config,
@@ -479,17 +572,6 @@ impl<S: BatchSource> Trainer<S> {
             "metrics.jsonl".into(),
         )
         .write_atomic(root)?;
-        log.write_event(
-            if resume.is_some() { "resume" } else { "start" },
-            json!({
-                "completed_updates": counters.completed_updates,
-                "committed_cursor": counters.committed_cursor,
-                "attempted_consumed_tokens": counters.attempted_consumed_tokens,
-                "cumulative_work": counters.cumulative_work,
-                "owned_memory_cap_bytes": config.limits().owned_memory_bytes(),
-            }),
-        )
-        .map_err(|_| TrainingError::Logging("start_or_resume"))?;
         let mut trainer = Self {
             root: root.to_path_buf(),
             identity,
@@ -506,6 +588,11 @@ impl<S: BatchSource> Trainer<S> {
             ledger_persistent_baseline,
             stop,
             log,
+            final_validation,
+            checkpoint_sha256,
+            parameter_sha256,
+            checkpoint_optimizer_step,
+            final_validation_attempted: false,
             timings,
             pending_consumed: 0,
             pending_supervised: 0,
@@ -517,6 +604,19 @@ impl<S: BatchSource> Trainer<S> {
             experiment_id,
             finalized: false,
         };
+        trainer
+            .log
+            .write_event(
+                if resume.is_some() { "resume" } else { "start" },
+                json!({
+                    "completed_updates": trainer.counters.completed_updates,
+                    "committed_cursor": trainer.counters.committed_cursor,
+                    "attempted_consumed_tokens": trainer.counters.attempted_consumed_tokens,
+                    "cumulative_work": trainer.counters.cumulative_work,
+                    "owned_memory_cap_bytes": trainer.config.limits().owned_memory_bytes(),
+                }),
+            )
+            .map_err(|_| TrainingError::Logging("start_or_resume"))?;
         // Establish a durable step-zero recovery point before returning the
         // trainer to any caller that can perform an optimizer update. The
         // conservative maximum checkpoint I/O charge is journaled first, so
@@ -544,7 +644,7 @@ impl<S: BatchSource> Trainer<S> {
         self.counters
     }
 
-    pub fn run(&mut self, validation: Option<&mut dyn BatchSource>) -> Result<TrainingReport> {
+    pub fn run(&mut self, mut validation: Option<&mut dyn BatchSource>) -> Result<TrainingReport> {
         if self.finalized || self.attempt_started.is_none() {
             return Err(TrainingError::InvalidConfiguration);
         }
@@ -557,7 +657,7 @@ impl<S: BatchSource> Trainer<S> {
             }
         };
         let mut reason = if final_checkpoint_reserved {
-            match self.run_updates(validation) {
+            match self.run_updates(&mut validation) {
                 Ok(reason) => reason,
                 Err(error) => {
                     let failed_reason = if is_numerical_failure(&error) {
@@ -572,6 +672,53 @@ impl<S: BatchSource> Trainer<S> {
         } else {
             StopReason::Failure
         };
+        if primary_error.is_none()
+            && self.optimizer.step_count() >= self.config.schedule().total_updates()
+            && !self.final_validation_attempted
+            && !matches!(
+                reason,
+                StopReason::Requested
+                    | StopReason::AttemptRuntimeLimit
+                    | StopReason::LineageRuntimeLimit
+                    | StopReason::NumericalFailure
+                    | StopReason::Failure
+            )
+        {
+            let finalization = if let Some(state) = self.final_validation.clone() {
+                self.ensure_final_validation_event(&state)
+            } else if let Some(source) = validation.as_deref_mut() {
+                self.validate_once(source, true)
+            } else {
+                Ok(())
+            };
+            match finalization {
+                Ok(()) => {
+                    self.final_validation_attempted = true;
+                    if self.final_validation.is_some() {
+                        reason = StopReason::ScheduleComplete;
+                    }
+                }
+                Err(error) => {
+                    if let Some(stop) = budget_stop_reason(&error) {
+                        reason = stop;
+                    } else if matches!(
+                        &error,
+                        TrainingError::Autograd(
+                            xynoos_autograd::AutogradError::TrainingPolicyExhausted
+                        )
+                    ) {
+                        reason = StopReason::CumulativeWorkLimit;
+                    } else {
+                        reason = if is_numerical_failure(&error) {
+                            StopReason::NumericalFailure
+                        } else {
+                            StopReason::Failure
+                        };
+                        primary_error = Some(error);
+                    }
+                }
+            }
+        }
         let mut attempt_runtime_ns = 0_u64;
 
         if self.pending_consumed != 0
@@ -607,6 +754,9 @@ impl<S: BatchSource> Trainer<S> {
             }
         } else {
             self.counters.cumulative_runtime_ns = self.journal.progress().active_runtime_ns;
+        }
+        if self.final_validation.is_some() {
+            k_pause_at("after-final-validation-before-report");
         }
         self.counters.attempted_consumed_tokens = self.journal.progress().attempted_consumed_tokens;
         self.counters.attempted_supervised_tokens =
@@ -647,6 +797,7 @@ impl<S: BatchSource> Trainer<S> {
             self.identity.source_revision(),
             self.config.digest(&self.identity),
         );
+        report_json["final_validation"] = self.final_validation_report_binding();
         if let Some(error) = &primary_error {
             report_json["error"] = json!(format!("{error:?}"));
         }
@@ -661,6 +812,7 @@ impl<S: BatchSource> Trainer<S> {
             self.identity.source_revision(),
             self.config.digest(&self.identity),
         );
+        final_json["final_validation"] = self.final_validation_report_binding();
         if let Some(error) = &primary_error {
             final_json["error"] = json!(format!("{error:?}"));
         }
@@ -677,7 +829,7 @@ impl<S: BatchSource> Trainer<S> {
         }
     }
 
-    fn run_updates(&mut self, mut validation: Option<&mut dyn BatchSource>) -> Result<StopReason> {
+    fn run_updates(&mut self, validation: &mut Option<&mut dyn BatchSource>) -> Result<StopReason> {
         if let Some(source) = validation.as_deref() {
             if source.split() != xynoos_data::Split::Validation
                 || source.order_identity() != self.identity.validation_order_identity()
@@ -992,7 +1144,10 @@ impl<S: BatchSource> Trainer<S> {
                     .counters
                     .completed_updates
                     .is_multiple_of(self.config.limits().validation_every_updates())
-                && let Err(error) = self.validate_once(source)
+                && let Err(error) = self.validate_once(
+                    source,
+                    self.counters.completed_updates >= self.config.schedule().total_updates(),
+                )
             {
                 if let Some(reason) = budget_stop_reason(&error) {
                     return Ok(reason);
@@ -1043,7 +1198,18 @@ impl<S: BatchSource> Trainer<S> {
         Ok(None)
     }
 
-    fn validate_once(&mut self, validation: &mut dyn BatchSource) -> Result<()> {
+    fn validate_once(
+        &mut self,
+        validation: &mut dyn BatchSource,
+        final_validation: bool,
+    ) -> Result<()> {
+        if final_validation {
+            self.final_validation_attempted = true;
+            if self.checkpoint_optimizer_step != self.optimizer.step_count() {
+                self.write_checkpoint(false)?;
+            }
+            k_pause_at("after-final-checkpoint-before-validation");
+        }
         if validation.split() != xynoos_data::Split::Validation
             || validation.order_identity() != self.identity.validation_order_identity()
         {
@@ -1067,6 +1233,7 @@ impl<S: BatchSource> Trainer<S> {
         let parameters = model.parameters();
         let identity = &self.identity;
         let limits = self.config.validation_limits();
+        let mut interrupted_during_validation = false;
         let report = crate::evaluation::evaluate_batches_with_charge(
             model,
             identity,
@@ -1092,6 +1259,13 @@ impl<S: BatchSource> Trainer<S> {
                 };
                 self.journal.precharge_auxiliary_work(work)?;
                 self.policy.charge_auxiliary_work(parameters, work)?;
+                if final_validation
+                    && !interrupted_during_validation
+                    && matches!(charge, crate::evaluation::EvaluationCharge::ForwardPass)
+                {
+                    interrupted_during_validation = true;
+                    k_pause_at("during-final-validation");
+                }
                 // Durable reservation may itself cross a runtime deadline.
                 // Leave the work charged, but do not start the associated
                 // read or forward operation after that deadline.
@@ -1119,30 +1293,100 @@ impl<S: BatchSource> Trainer<S> {
             return Err(runtime_stop_error(reason));
         }
         self.timings.validation.push(start.elapsed());
-        self.counters.validation_supervised_tokens = self
+        let validation_supervised_tokens_after = self
             .counters
             .validation_supervised_tokens
             .checked_add(report.supervised_tokens)
             .ok_or(TrainingError::ArithmeticOverflow)?;
+        let mut event = json!({
+            "loss": report.mean_loss,
+            "perplexity": report.perplexity,
+            "perplexity_overflow": report.perplexity_overflow,
+            "batch_count": report.batch_count,
+            "coverage_complete": report.coverage_complete,
+            "consumed_tokens": report.consumed_tokens,
+            "supervised_tokens": report.supervised_tokens,
+            "validation_supervised_tokens": validation_supervised_tokens_after,
+            "forward_work": report.total_forward_work,
+            "evaluation_config_sha256": report.evaluation_config_sha256,
+            "test_access": report.test_access,
+        });
+        if final_validation {
+            event["final_validation"] = json!(true);
+            event["optimizer_step"] = json!(self.optimizer.step_count());
+            event["checkpoint_sequence"] = json!(self.counters.checkpoint_sequence);
+            event["checkpoint_sha256"] = json!(hex(&self.checkpoint_sha256));
+            event["parameter_sha256"] = json!(hex(&self.parameter_sha256));
+            self.charge_auxiliary_work(FINAL_VALIDATION_STATE_IO_WORK)?;
+            let state = build_final_validation_state(
+                &self.identity,
+                self.config,
+                &self.experiment_id,
+                &event,
+                self.counters.validation_supervised_tokens,
+                validation_supervised_tokens_after,
+                self.optimizer.step_count(),
+                self.counters.checkpoint_sequence,
+                self.checkpoint_sha256,
+                self.parameter_sha256,
+                self.journal.progress(),
+            )?;
+            write_json_atomic(&self.root, &self.root.join(FINAL_VALIDATION_FILE), &state)?;
+            self.final_validation = Some(state);
+            self.counters.validation_supervised_tokens = validation_supervised_tokens_after;
+            k_pause_at("after-final-validation-state-before-event");
+        } else {
+            self.counters.validation_supervised_tokens = validation_supervised_tokens_after;
+        }
         self.log
-            .write_event(
-                "validation",
-                json!({
-                    "loss": report.mean_loss,
-                    "perplexity": report.perplexity,
-                    "perplexity_overflow": report.perplexity_overflow,
-                    "batch_count": report.batch_count,
-                    "coverage_complete": report.coverage_complete,
-                    "consumed_tokens": report.consumed_tokens,
-                    "supervised_tokens": report.supervised_tokens,
-                    "validation_supervised_tokens": self.counters.validation_supervised_tokens,
-                    "forward_work": report.total_forward_work,
-                    "evaluation_config_sha256": report.evaluation_config_sha256,
-                    "test_access": report.test_access,
-                }),
-            )
+            .write_event("validation", event)
             .map_err(|_| TrainingError::Logging("validation"))?;
         Ok(())
+    }
+
+    fn ensure_final_validation_event(&mut self, state: &Value) -> Result<()> {
+        self.log.flush()?;
+        let (records, bytes) =
+            read_metrics_log(&self.root.join("metrics.jsonl"), &self.experiment_id)?;
+        if bytes != 0 {
+            self.charge_auxiliary_work(
+                u64::try_from(bytes).map_err(|_| TrainingError::ArithmeticOverflow)?,
+            )?;
+        }
+        let matching = matching_final_validation_events(&records, state)?;
+        match matching {
+            0 => {
+                let event = state
+                    .get("event")
+                    .cloned()
+                    .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+                self.charge_auxiliary_work(FINAL_VALIDATION_STATE_IO_WORK)?;
+                self.log
+                    .write_event("validation", event)
+                    .map_err(|_| TrainingError::Logging("validation_recovery"))?;
+            }
+            1 => {}
+            _ => {
+                return Err(TrainingError::Checkpoint(
+                    "duplicate_final_validation_event",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn final_validation_report_binding(&self) -> Value {
+        let Some(state) = self.final_validation.as_ref() else {
+            return Value::Null;
+        };
+        json!({
+            "state_sha256": state["state_sha256"],
+            "checkpoint_sha256": state["checkpoint_sha256"],
+            "parameter_sha256": state["parameter_sha256"],
+            "optimizer_step": state["optimizer_step"],
+            "checkpoint_sequence": state["checkpoint_sequence"],
+            "validation_supervised_tokens": state["validation_supervised_tokens_after"],
+        })
     }
 
     fn discard_pending(&mut self) -> Result<()> {
@@ -1193,6 +1437,9 @@ impl<S: BatchSource> Trainer<S> {
             .reserve_phase(MemoryPhase::CheckpointWrite)?;
         let start = Instant::now();
         let publication = CheckpointCodec::write_atomic(&self.root, &snapshot)?;
+        self.checkpoint_sha256 = publication.sha256;
+        self.parameter_sha256 = parameter_identity_sha256(&self.model)?;
+        self.checkpoint_optimizer_step = self.optimizer.step_count();
         self.timings.checkpoint_write.push(start.elapsed());
         self.log
             .write_event(
@@ -1438,6 +1685,7 @@ fn cleanup_temporary_artifacts(root: &Path) -> Result<()> {
             ".run-journal-",
             ".handoff-",
             ".final-report.json-",
+            ".final-validation.json-",
         ]
         .iter()
         .any(|prefix| name.starts_with(prefix))
@@ -1451,6 +1699,309 @@ fn cleanup_temporary_artifacts(root: &Path) -> Result<()> {
         fs::remove_file(entry.path())?;
     }
     Ok(())
+}
+
+fn parameter_identity_sha256(model: &Transformer) -> Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    for (_, id) in model.inventory() {
+        for value in model.parameters().value(id)?.data() {
+            digest.update(value.to_bits().to_le_bytes());
+        }
+    }
+    Ok(digest.finalize().into())
+}
+
+fn final_validation_path(root: &Path) -> PathBuf {
+    root.join(FINAL_VALIDATION_FILE)
+}
+
+fn build_final_validation_state(
+    identity: &RunIdentity,
+    config: TrainingConfig,
+    experiment_id: &str,
+    event: &Value,
+    validation_supervised_tokens_before: u64,
+    validation_supervised_tokens_after: u64,
+    optimizer_step: u64,
+    checkpoint_sequence: u64,
+    checkpoint_sha256: [u8; 32],
+    parameter_sha256: [u8; 32],
+    progress: crate::JournalProgress,
+) -> Result<Value> {
+    let mut state = json!({
+        "schema_version": 1,
+        "status": "complete",
+        "experiment_id": experiment_id,
+        "repository_id": identity.source_repository_id(),
+        "source_sha": identity.source_revision(),
+        "config_sha256": hex(&config.digest(identity)),
+        "dataset_id": identity.dataset_id(),
+        "dataset_sha256": hex(&identity.dataset_manifest_sha256()),
+        "tokenizer_sha256": hex(&identity.tokenizer_sha256()),
+        "optimizer_step": optimizer_step,
+        "checkpoint_sequence": checkpoint_sequence,
+        "checkpoint_sha256": hex(&checkpoint_sha256),
+        "parameter_sha256": hex(&parameter_sha256),
+        "validation_supervised_tokens_before": validation_supervised_tokens_before,
+        "validation_supervised_tokens_after": validation_supervised_tokens_after,
+        "cumulative_work": progress.cumulative_work,
+        "active_runtime_ns": progress.active_runtime_ns,
+        "event": event,
+    });
+    let payload = serde_json::to_vec(&state).map_err(|_| TrainingError::AllocationFailed)?;
+    let state_digest: [u8; 32] = Sha256::digest(&payload).into();
+    state["state_sha256"] = json!(hex(&state_digest));
+    Ok(state)
+}
+
+fn read_final_validation_state(
+    root: &Path,
+    identity: &RunIdentity,
+    config: TrainingConfig,
+    experiment_id: &str,
+    current_checkpoint_sha256: [u8; 32],
+    current_parameter_sha256: [u8; 32],
+    current_optimizer_step: u64,
+    current_checkpoint_sequence: u64,
+    progress: crate::JournalProgress,
+) -> Result<(Option<Value>, usize)> {
+    let path = final_validation_path(root);
+    let bytes = match read_bounded_regular_file(&path, 64 * 1024)? {
+        Some(bytes) => bytes,
+        None => return Ok((None, 0)),
+    };
+    let state: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let stored_digest = state["state_sha256"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let serialized = bytes
+        .strip_suffix(b"\n")
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let digest_field = format!("\"state_sha256\":\"{stored_digest}\",");
+    let digest_field = digest_field.as_bytes();
+    let digest_positions = serialized
+        .windows(digest_field.len())
+        .enumerate()
+        .filter_map(|(index, part)| (part == digest_field).then_some(index))
+        .collect::<Vec<_>>();
+    if digest_positions.len() != 1 {
+        return Err(TrainingError::Checkpoint("invalid_final_validation_state"));
+    }
+    let digest_position = digest_positions[0];
+    let mut canonical = Vec::new();
+    canonical
+        .try_reserve_exact(serialized.len() - digest_field.len())
+        .map_err(|_| TrainingError::AllocationFailed)?;
+    canonical.extend_from_slice(&serialized[..digest_position]);
+    canonical.extend_from_slice(&serialized[digest_position + digest_field.len()..]);
+    if stored_digest != hex(&Sha256::digest(&canonical)) {
+        return Err(TrainingError::Checkpoint("final_validation_state_checksum"));
+    }
+
+    let config_digest = hex(&config.digest(identity));
+    let dataset_digest = hex(&identity.dataset_manifest_sha256());
+    let tokenizer_digest = hex(&identity.tokenizer_sha256());
+    let state_step = state["optimizer_step"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let state_sequence = state["checkpoint_sequence"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let state_checkpoint_digest = state["checkpoint_sha256"]
+        .as_str()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let state_parameter_digest = state["parameter_sha256"]
+        .as_str()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let event = state["event"]
+        .as_object()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let before = state["validation_supervised_tokens_before"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let after = state["validation_supervised_tokens_after"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let event_supervised = state["event"]["supervised_tokens"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let state_work = state["cumulative_work"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let state_runtime = state["active_runtime_ns"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let loss = state["event"]["loss"]
+        .as_f64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let batch_count = state["event"]["batch_count"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let forward_work = state["event"]["forward_work"]
+        .as_u64()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let evaluation_digest = state["event"]["evaluation_config_sha256"]
+        .as_str()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let checkpoint_hex = hex(&current_checkpoint_sha256);
+    let parameter_hex = hex(&current_parameter_sha256);
+    if state["schema_version"].as_u64() != Some(1)
+        || state["status"].as_str() != Some("complete")
+        || state["experiment_id"].as_str() != Some(experiment_id)
+        || state["repository_id"].as_str() != Some(identity.source_repository_id())
+        || state["source_sha"].as_str() != Some(identity.source_revision())
+        || state["config_sha256"].as_str() != Some(config_digest.as_str())
+        || state["dataset_id"].as_str() != Some(identity.dataset_id())
+        || state["dataset_sha256"].as_str() != Some(dataset_digest.as_str())
+        || state["tokenizer_sha256"].as_str() != Some(tokenizer_digest.as_str())
+        || state_step != current_optimizer_step
+        || state_sequence == 0
+        || state_sequence > current_checkpoint_sequence
+        || !is_sha256_hex(state_checkpoint_digest)
+        || !is_sha256_hex(state_parameter_digest)
+        || state_parameter_digest != parameter_hex
+        || (state_checkpoint_digest == checkpoint_hex
+            && state_sequence != current_checkpoint_sequence)
+        || (state_checkpoint_digest != checkpoint_hex
+            && state_sequence >= current_checkpoint_sequence)
+        || after < before
+        || after.checked_sub(before) != Some(event_supervised)
+        || after == 0
+        || state_work > progress.cumulative_work
+        || state_runtime
+            > progress
+                .active_runtime_ns
+                .saturating_add(progress.reserved_runtime_ns)
+        || !loss.is_finite()
+        || batch_count == 0
+        || forward_work == 0
+        || !is_sha256_hex(evaluation_digest)
+        || !event
+            .get("final_validation")
+            .is_some_and(|value| value == true)
+        || event.get("optimizer_step").and_then(Value::as_u64) != Some(state_step)
+        || event.get("checkpoint_sequence").and_then(Value::as_u64) != Some(state_sequence)
+        || event.get("checkpoint_sha256").and_then(Value::as_str) != Some(state_checkpoint_digest)
+        || event.get("parameter_sha256").and_then(Value::as_str) != Some(state_parameter_digest)
+        || event
+            .get("validation_supervised_tokens")
+            .and_then(Value::as_u64)
+            != Some(after)
+        || event.get("coverage_complete").and_then(Value::as_bool) != Some(true)
+        || event.get("test_access").and_then(Value::as_bool) != Some(false)
+    {
+        return Err(TrainingError::Checkpoint("final_validation_state_identity"));
+    }
+    Ok((Some(state), bytes.len()))
+}
+
+fn read_metrics_log(path: &Path, experiment_id: &str) -> Result<(Vec<Value>, usize)> {
+    let Some(bytes) = read_bounded_regular_file(path, METRICS_LOG_BYTES_LIMIT)? else {
+        return Ok((Vec::new(), 0));
+    };
+    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        return Err(TrainingError::Checkpoint("truncated_metrics_log"));
+    }
+    let mut records = Vec::new();
+    for line in bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let record: Value = serde_json::from_slice(line)
+            .map_err(|_| TrainingError::Checkpoint("invalid_metrics_log"))?;
+        if record["schema_version"].as_u64() != Some(1)
+            || record["experiment_id"].as_str() != Some(experiment_id)
+            || !record.is_object()
+        {
+            return Err(TrainingError::Checkpoint("metrics_log_identity"));
+        }
+        records.push(record);
+    }
+    Ok((records, bytes.len()))
+}
+
+fn validate_final_validation_metrics(records: &[Value], state: Option<&Value>) -> Result<()> {
+    let Some(state) = state else {
+        if records.iter().any(|record| {
+            record["final_validation"] == true
+                || (record["type"] == "validation"
+                    && record
+                        .get("optimizer_step")
+                        .and_then(Value::as_u64)
+                        .is_some()
+                    && record
+                        .get("checkpoint_sha256")
+                        .and_then(Value::as_str)
+                        .is_some())
+        }) {
+            return Err(TrainingError::Checkpoint("final_validation_state_missing"));
+        }
+        return Ok(());
+    };
+    let _ = matching_final_validation_events(records, state)?;
+    Ok(())
+}
+
+fn matching_final_validation_events(records: &[Value], state: &Value) -> Result<usize> {
+    let event = state["event"]
+        .as_object()
+        .ok_or(TrainingError::Checkpoint("invalid_final_validation_state"))?;
+    let mut matching = 0;
+    for record in records
+        .iter()
+        .filter(|record| record["type"] == "validation")
+    {
+        if record["final_validation"] == true {
+            matching += 1;
+            if record["experiment_id"] != state["experiment_id"]
+                || record["source_sha"] != state["source_sha"]
+                || record["config_sha256"] != state["config_sha256"]
+                || record["dataset_id"] != state["dataset_id"]
+                || record["dataset_sha256"] != state["dataset_sha256"]
+                || record["tokenizer_sha256"] != state["tokenizer_sha256"]
+                || event
+                    .iter()
+                    .any(|(key, value)| record.get(key) != Some(value))
+            {
+                return Err(TrainingError::Checkpoint("final_validation_event_identity"));
+            }
+        } else if record.get("optimizer_step").and_then(Value::as_u64)
+            == state["optimizer_step"].as_u64()
+        {
+            return Err(TrainingError::Checkpoint("final_validation_event_identity"));
+        }
+    }
+    if matching > 1 {
+        return Err(TrainingError::Checkpoint(
+            "duplicate_final_validation_event",
+        ));
+    }
+    Ok(matching)
+}
+
+fn read_bounded_regular_file(path: &Path, maximum: usize) -> Result<Option<Vec<u8>>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > maximum as u64 {
+        return Err(TrainingError::Checkpoint("invalid_finalization_file"));
+    }
+    let bytes = fs::read(path)?;
+    if bytes.len() > maximum || bytes.len() as u64 != metadata.len() {
+        return Err(TrainingError::Checkpoint("invalid_finalization_file"));
+    }
+    Ok(Some(bytes))
+}
+
+fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn write_json_atomic(root: &Path, path: &Path, value: &Value) -> Result<()> {
@@ -1498,7 +2049,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::{
         io,
-        os::unix::net::UnixListener,
+        os::unix::net::{UnixListener, UnixStream},
         process::{Child, Command, ExitStatus, Stdio},
     };
     use xynoos_autograd::{AdamWConfig, ResourceLimits};
@@ -1535,6 +2086,68 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    fn k_gate_child(
+        exe: &Path,
+        test_name: &str,
+        root: &Path,
+        child_mode: &str,
+        boundary: &str,
+    ) -> (Child, UnixStream) {
+        let socket_path = root.join("k-gate.sock");
+        match fs::symlink_metadata(&socket_path) {
+            Ok(_) => fs::remove_file(&socket_path).unwrap(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => panic!("cannot inspect K boundary socket: {error}"),
+        }
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut child = Command::new(exe)
+            .arg("--exact")
+            .arg(test_name)
+            .env("XYNOOS_K_CHILD_MODE", child_mode)
+            .env("XYNOOS_K_CHILD_ROOT", root)
+            .env("XYNOOS_K_INTERRUPT_AT", boundary)
+            .env("XYNOOS_K_GATE_SOCKET", &socket_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (mut stream, _) = loop {
+            match listener.accept() {
+                Ok(connection) => break connection,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        panic!("K child exited before {boundary}: {status}");
+                    }
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        panic!("K child did not reach synchronized boundary {boundary}");
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("K boundary listener failed: {error}"),
+            }
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reached = vec![0_u8; boundary.len()];
+        std::io::Read::read_exact(&mut stream, &mut reached).unwrap();
+        assert_eq!(reached, boundary.as_bytes());
+        (child, stream)
+    }
+
+    fn k_release_child(child: &mut Child, gate: &mut UnixStream, boundary: &str) -> ExitStatus {
+        std::io::Write::write_all(gate, b"x").unwrap();
+        std::io::Write::flush(gate).unwrap();
+        let status = wait_child_bounded(child, boundary);
+        assert_eq!(status.code(), Some(86), "child did not exit at {boundary}");
+        status
     }
 
     fn digest(value: &str) -> [u8; 32] {
@@ -1617,6 +2230,42 @@ mod tests {
             ResourceLimits::default(),
             Some(1.0),
             fixture["model_seed"].as_u64().unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn k_config(fixture: &Value, total_updates: u64, cumulative_work: u64) -> TrainingConfig {
+        let limits = RunLimits::new(
+            1,
+            total_updates,
+            4096,
+            4096,
+            cumulative_work,
+            ResourceLimits::MAX_BYTES,
+            Duration::from_secs(3600),
+            Duration::from_secs(120),
+            1,
+            1,
+        )
+        .unwrap();
+        TrainingConfig::new(
+            AdamWConfig::new(0.9, 0.999, 1e-8, 0.01).unwrap(),
+            LinearWarmupDecay::new(
+                total_updates,
+                0,
+                fixture["fixed_integration_peak_rate"].as_f64().unwrap() as f32,
+                fixture["fixed_integration_final_rate"].as_f64().unwrap() as f32,
+            )
+            .unwrap(),
+            limits,
+            TrainingMemoryPlan::candidate(4 * 1024 * 1024, ResourceLimits::MAX_BYTES).unwrap(),
+            ResourceLimits::default(),
+            Some(1.0),
+            fixture["model_seed"].as_u64().unwrap(),
+        )
+        .unwrap()
+        .with_validation_limits(
+            crate::EvaluationLimits::new(2, 4096, 250_000_000, 4 << 20, 32).unwrap(),
         )
         .unwrap()
     }
@@ -2018,6 +2667,15 @@ mod tests {
                     .map(|value| value.to_bits())
                     .collect()
             })
+            .collect()
+    }
+
+    fn final_validation_events(root: &Path) -> Vec<Value> {
+        fs::read_to_string(root.join("metrics.jsonl"))
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["type"] == "validation" && event["final_validation"] == true)
             .collect()
     }
 
@@ -2846,6 +3504,467 @@ mod tests {
         assert!(root.join("checkpoint.xyckpt").is_file());
         assert!(root.join("final-report.json").is_dir());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn k_final_validation_recovery_is_idempotent_and_process_synchronized() {
+        const TEST_NAME: &str =
+            "trainer::tests::k_final_validation_recovery_is_idempotent_and_process_synchronized";
+
+        if let Ok(mode) = std::env::var("XYNOOS_K_CHILD_MODE") {
+            let root = PathBuf::from(std::env::var("XYNOOS_K_CHILD_ROOT").unwrap());
+            let fixture = fixture();
+            let tokenizer = tokenizer();
+            let identity = identity(&tokenizer, &fixture);
+            let config = k_config(&fixture, 2, 2_000_000_000);
+            let order = identity.data_order_identity();
+            let train = || VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
+            match mode.as_str() {
+                "interrupt" => {
+                    let mut trainer = Trainer::new(
+                        &root,
+                        identity.clone(),
+                        config,
+                        &tokenizer,
+                        train(),
+                        StopToken::new(),
+                    )
+                    .unwrap();
+                    let mut validation = VecBatchSource::for_split(
+                        batches(&fixture, "validation", &tokenizer),
+                        identity.validation_order_identity(),
+                        xynoos_data::Split::Validation,
+                    );
+                    let _ = trainer.run(Some(&mut validation));
+                    panic!("K process interruption boundary was not reached");
+                }
+                "resume-holder" => {
+                    let _trainer = Trainer::resume(
+                        &root,
+                        identity,
+                        config,
+                        &tokenizer,
+                        train(),
+                        StopToken::new(),
+                    )
+                    .unwrap();
+                    panic!("K resume lock boundary was not reached");
+                }
+                "resume-contender" => {
+                    assert!(matches!(
+                        Trainer::resume(
+                            &root,
+                            identity,
+                            config,
+                            &tokenizer,
+                            train(),
+                            StopToken::new(),
+                        ),
+                        Err(TrainingError::RunLockContended)
+                    ));
+                }
+                other => panic!("unsupported K child mode {other}"),
+            }
+            return;
+        }
+
+        let fixture = fixture();
+        let tokenizer = tokenizer();
+        let identity = identity(&tokenizer, &fixture);
+        let config = k_config(&fixture, 2, 2_000_000_000);
+        let order = identity.data_order_identity();
+        let validation_order = identity.validation_order_identity();
+        let train_batches = || VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
+        let validation_batches = || {
+            VecBatchSource::for_split(
+                batches(&fixture, "validation", &tokenizer),
+                validation_order,
+                xynoos_data::Split::Validation,
+            )
+        };
+        let exe = std::env::current_exe().unwrap();
+
+        let control_root = root("k-finalization-control");
+        let mut control = Trainer::new(
+            &control_root,
+            identity.clone(),
+            config,
+            &tokenizer,
+            train_batches(),
+            StopToken::new(),
+        )
+        .unwrap();
+        let mut control_validation = validation_batches();
+        let control_report = control.run(Some(&mut control_validation)).unwrap();
+        let expected_state = state_bits(&control);
+        let expected_validation_tokens = control_report.counters.validation_supervised_tokens;
+        let expected_parameter_sha256 = hex(&parameter_identity_sha256(control.model()).unwrap());
+        let expected_parameter_digest = parameter_identity_sha256(control.model()).unwrap();
+        let expected_loss = control.final_validation.as_ref().unwrap()["event"]["loss"]
+            .as_f64()
+            .unwrap()
+            .to_bits();
+        assert_eq!(control_report.stop_reason, StopReason::ScheduleComplete);
+        assert_eq!(expected_state.2, 2);
+        assert_eq!(
+            final_validation_events(&control_root).len(),
+            1,
+            "the successful control must publish one final validation event"
+        );
+        drop(control);
+
+        let interrupted_root = root("k-after-final-checkpoint");
+        let (mut interrupted, mut gate) = k_gate_child(
+            &exe,
+            TEST_NAME,
+            &interrupted_root,
+            "interrupt",
+            "after-final-checkpoint-before-validation",
+        );
+        k_release_child(
+            &mut interrupted,
+            &mut gate,
+            "after-final-checkpoint-before-validation",
+        );
+        let interrupted_checkpoint =
+            CheckpointCodec::load(&interrupted_root, &identity, config, &tokenizer).unwrap();
+        assert_eq!(interrupted_checkpoint.optimizer_step, 2);
+        assert_eq!(interrupted_checkpoint.counters.completed_updates, 2);
+        assert_eq!(
+            interrupted_checkpoint.counters.validation_supervised_tokens,
+            expected_validation_tokens / 2
+        );
+        assert!(final_validation_events(&interrupted_root).is_empty());
+        let work_before_lock_control =
+            RunJournal::inspect(&interrupted_root, config.digest(&identity), config.limits())
+                .unwrap()
+                .cumulative_work;
+
+        let (mut holder, mut holder_gate) = k_gate_child(
+            &exe,
+            TEST_NAME,
+            &interrupted_root,
+            "resume-holder",
+            "after-resume-lock",
+        );
+        let mut contender = Command::new(&exe)
+            .arg("--exact")
+            .arg(TEST_NAME)
+            .env("XYNOOS_K_CHILD_MODE", "resume-contender")
+            .env("XYNOOS_K_CHILD_ROOT", &interrupted_root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(wait_child_bounded(&mut contender, "concurrent finalization resume").success());
+        k_release_child(&mut holder, &mut holder_gate, "after-resume-lock");
+
+        let mut recovered = Trainer::resume(
+            &interrupted_root,
+            identity.clone(),
+            config,
+            &tokenizer,
+            train_batches(),
+            StopToken::new(),
+        )
+        .unwrap();
+        let mut recovered_validation = validation_batches();
+        let recovered_report = recovered.run(Some(&mut recovered_validation)).unwrap();
+        assert_eq!(recovered_report.stop_reason, StopReason::ScheduleComplete);
+        assert_eq!(recovered_report.counters.completed_updates, 2);
+        assert_eq!(
+            recovered_report.counters.validation_supervised_tokens,
+            expected_validation_tokens
+        );
+        assert_eq!(state_bits(&recovered), expected_state);
+        assert_eq!(
+            recovered.final_validation.as_ref().unwrap()["parameter_sha256"],
+            expected_parameter_sha256
+        );
+        assert_eq!(
+            recovered.final_validation.as_ref().unwrap()["event"]["loss"]
+                .as_f64()
+                .unwrap()
+                .to_bits(),
+            expected_loss,
+            "recovery must evaluate the same committed model parameters deterministically"
+        );
+        assert_eq!(final_validation_events(&interrupted_root).len(), 1);
+        let work_after_recovery =
+            RunJournal::inspect(&interrupted_root, config.digest(&identity), config.limits())
+                .unwrap()
+                .cumulative_work;
+        assert!(work_after_recovery > work_before_lock_control);
+
+        drop(recovered);
+        let mut duplicate = Trainer::resume(
+            &interrupted_root,
+            identity.clone(),
+            config,
+            &tokenizer,
+            train_batches(),
+            StopToken::new(),
+        )
+        .unwrap();
+        let mut duplicate_validation = validation_batches();
+        let duplicate_report = duplicate.run(Some(&mut duplicate_validation)).unwrap();
+        assert_eq!(duplicate_report.stop_reason, StopReason::ScheduleComplete);
+        assert_eq!(duplicate_report.counters.completed_updates, 2);
+        assert_eq!(
+            duplicate_report.counters.validation_supervised_tokens,
+            expected_validation_tokens
+        );
+        assert_eq!(state_bits(&duplicate), expected_state);
+        assert_eq!(final_validation_events(&interrupted_root).len(), 1);
+        let final_checkpoint =
+            CheckpointCodec::load(&interrupted_root, &identity, config, &tokenizer).unwrap();
+        assert_eq!(final_checkpoint.optimizer_step, 2);
+        assert_eq!(
+            parameter_identity_sha256(&duplicate.model()).unwrap(),
+            expected_parameter_digest
+        );
+        let recovered_parameter_sha256 = parameter_identity_sha256(&duplicate.model()).unwrap();
+        drop(duplicate);
+
+        for (label, boundary, expect_state, expect_event) in [
+            (
+                "k-during-final-validation",
+                "during-final-validation",
+                false,
+                false,
+            ),
+            (
+                "k-after-validation-state",
+                "after-final-validation-state-before-event",
+                true,
+                false,
+            ),
+            (
+                "k-after-validation-before-report",
+                "after-final-validation-before-report",
+                true,
+                true,
+            ),
+        ] {
+            let interrupted_root = root(label);
+            let (mut child, mut gate) =
+                k_gate_child(&exe, TEST_NAME, &interrupted_root, "interrupt", boundary);
+            k_release_child(&mut child, &mut gate, boundary);
+            assert_eq!(
+                final_validation_path(&interrupted_root).is_file(),
+                expect_state,
+                "unexpected final-validation state at {boundary}"
+            );
+            assert_eq!(
+                final_validation_events(&interrupted_root).len(),
+                usize::from(expect_event),
+                "unexpected final-validation event at {boundary}"
+            );
+            if boundary == "after-final-validation-before-report" {
+                assert!(!interrupted_root.join("final-report.json").exists());
+            }
+            let work_before_resume =
+                RunJournal::inspect(&interrupted_root, config.digest(&identity), config.limits())
+                    .unwrap()
+                    .cumulative_work;
+            let mut recovered = Trainer::resume(
+                &interrupted_root,
+                identity.clone(),
+                config,
+                &tokenizer,
+                train_batches(),
+                StopToken::new(),
+            )
+            .unwrap();
+            let mut validation = validation_batches();
+            let report = recovered.run(Some(&mut validation)).unwrap();
+            assert_eq!(report.stop_reason, StopReason::ScheduleComplete);
+            assert_eq!(report.counters.completed_updates, 2);
+            assert_eq!(
+                report.counters.validation_supervised_tokens,
+                expected_validation_tokens
+            );
+            assert_eq!(state_bits(&recovered), expected_state);
+            assert_eq!(final_validation_events(&interrupted_root).len(), 1);
+            let work_after_resume =
+                RunJournal::inspect(&interrupted_root, config.digest(&identity), config.limits())
+                    .unwrap()
+                    .cumulative_work;
+            assert!(work_after_resume > work_before_resume);
+            if boundary == "after-final-validation-state-before-event" {
+                assert!(work_after_resume - work_before_resume < ResourceLimits::MAX_WORK as u64);
+            }
+            assert_eq!(
+                recovered.final_validation.as_ref().unwrap()["event"]["loss"]
+                    .as_f64()
+                    .unwrap()
+                    .to_bits(),
+                expected_loss
+            );
+            drop(recovered);
+            fs::remove_dir_all(interrupted_root).unwrap();
+        }
+
+        let marker_path = final_validation_path(&interrupted_root);
+        let valid_marker = fs::read(&marker_path).unwrap();
+        let checkpoint =
+            CheckpointCodec::load(&interrupted_root, &identity, config, &tokenizer).unwrap();
+        let progress =
+            RunJournal::inspect(&interrupted_root, config.digest(&identity), config.limits())
+                .unwrap();
+        fs::write(&marker_path, b"{\"schema_version\":1}").unwrap();
+        assert_eq!(
+            read_final_validation_state(
+                &interrupted_root,
+                &identity,
+                config,
+                &crate::config::experiment_id(&identity, config),
+                checkpoint.digest,
+                recovered_parameter_sha256,
+                checkpoint.optimizer_step,
+                checkpoint.counters.checkpoint_sequence,
+                progress,
+            )
+            .unwrap_err(),
+            TrainingError::Checkpoint("invalid_final_validation_state")
+        );
+        fs::remove_file(&marker_path).unwrap();
+        let (records, _) = read_metrics_log(
+            &interrupted_root.join("metrics.jsonl"),
+            &crate::config::experiment_id(&identity, config),
+        )
+        .unwrap();
+        assert_eq!(
+            validate_final_validation_metrics(&records, None),
+            Err(TrainingError::Checkpoint("final_validation_state_missing"))
+        );
+        fs::write(&marker_path, valid_marker).unwrap();
+        let mut duplicate_records = records.clone();
+        let final_event = duplicate_records
+            .iter()
+            .find(|record| record["final_validation"] == true)
+            .unwrap()
+            .clone();
+        duplicate_records.push(final_event);
+        let restored_state: Value =
+            serde_json::from_slice(&fs::read(&marker_path).unwrap()).unwrap();
+        assert_eq!(
+            validate_final_validation_metrics(&duplicate_records, Some(&restored_state)),
+            Err(TrainingError::Checkpoint(
+                "duplicate_final_validation_event"
+            ))
+        );
+        fs::remove_dir_all(interrupted_root).unwrap();
+        fs::remove_dir_all(control_root).unwrap();
+    }
+
+    #[test]
+    fn k_final_validation_work_exhaustion_never_publishes_success() {
+        let fixture = fixture();
+        let tokenizer = tokenizer();
+        let identity = identity(&tokenizer, &fixture);
+        let high_config = k_config(&fixture, 2, 2_000_000_000);
+        let order = identity.data_order_identity();
+        let validation_order = identity.validation_order_identity();
+        let train_batches = || VecBatchSource::new(batches(&fixture, "train", &tokenizer), order);
+        let validation_batches = || {
+            VecBatchSource::for_split(
+                batches(&fixture, "validation", &tokenizer),
+                validation_order,
+                xynoos_data::Split::Validation,
+            )
+        };
+
+        let baseline_root = root("k-finalization-work-baseline");
+        let mut baseline = Trainer::new(
+            &baseline_root,
+            identity.clone(),
+            high_config,
+            &tokenizer,
+            train_batches(),
+            StopToken::new(),
+        )
+        .unwrap();
+        let baseline_report = baseline.run(None).unwrap();
+        assert_eq!(baseline_report.stop_reason, StopReason::ScheduleComplete);
+        let baseline_work = RunJournal::inspect(
+            &baseline_root,
+            high_config.digest(&identity),
+            high_config.limits(),
+        )
+        .unwrap()
+        .cumulative_work;
+        drop(baseline);
+        fs::remove_dir_all(baseline_root).unwrap();
+
+        let full_root = root("k-finalization-work-full");
+        let mut full = Trainer::new(
+            &full_root,
+            identity.clone(),
+            high_config,
+            &tokenizer,
+            train_batches(),
+            StopToken::new(),
+        )
+        .unwrap();
+        let mut full_validation = validation_batches();
+        let full_report = full.run(Some(&mut full_validation)).unwrap();
+        assert_eq!(full_report.stop_reason, StopReason::ScheduleComplete);
+        let full_work = RunJournal::inspect(
+            &full_root,
+            high_config.digest(&identity),
+            high_config.limits(),
+        )
+        .unwrap()
+        .cumulative_work;
+        assert!(full_work > baseline_work + FINAL_VALIDATION_STATE_IO_WORK);
+        drop(full);
+        fs::remove_dir_all(full_root).unwrap();
+
+        let validation_work = full_work
+            .checked_sub(baseline_work)
+            .and_then(|work| work.checked_sub(FINAL_VALIDATION_STATE_IO_WORK))
+            .expect("complete validation work includes its state-publication allowance");
+        let work_limit = baseline_work
+            .checked_add(validation_work)
+            .expect("bounded finalization work limit");
+        let limited_config = k_config(&fixture, 2, work_limit);
+        let limited_root = root("k-finalization-work-exhausted");
+        let mut limited = Trainer::new(
+            &limited_root,
+            identity.clone(),
+            limited_config,
+            &tokenizer,
+            train_batches(),
+            StopToken::new(),
+        )
+        .unwrap();
+        let mut limited_validation = validation_batches();
+        let report = limited.run(Some(&mut limited_validation)).unwrap();
+        assert_eq!(report.stop_reason, StopReason::CumulativeWorkLimit);
+        assert_eq!(report.counters.completed_updates, 2);
+        assert!(limited.final_validation.is_none());
+        assert!(!final_validation_path(&limited_root).exists());
+        assert!(final_validation_events(&limited_root).is_empty());
+        let progress = RunJournal::inspect(
+            &limited_root,
+            limited_config.digest(&identity),
+            limited_config.limits(),
+        )
+        .unwrap();
+        assert_eq!(progress.cumulative_work, work_limit);
+        assert_eq!(progress.attempted_updates, 2);
+        assert_eq!(
+            progress.checkpoint_sequence,
+            report.counters.checkpoint_sequence
+        );
+        let final_report: Value =
+            serde_json::from_slice(&fs::read(limited_root.join("final-report.json")).unwrap())
+                .unwrap();
+        assert_eq!(final_report["stop_reason"], "cumulative_work_limit");
+        assert_eq!(final_report["final_validation"], Value::Null);
+        fs::remove_dir_all(limited_root).unwrap();
     }
 
     #[test]
@@ -3922,7 +5041,7 @@ mod tests {
                 .unwrap(),
         );
 
-        let error = trainer.validate_once(&mut validation).unwrap_err();
+        let error = trainer.validate_once(&mut validation, false).unwrap_err();
 
         assert_eq!(error, TrainingError::BudgetExhausted("attempt_runtime"));
         assert_eq!(

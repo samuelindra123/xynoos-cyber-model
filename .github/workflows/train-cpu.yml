@@ -262,6 +262,7 @@ jobs:
           root = Path(os.environ["ARTIFACT_ROOT"])
           checkpoint = root / "checkpoint.xyckpt"
           report = root / "final-report.json"
+          final_validation_path = root / "final-validation.json"
           failure_report = root / "failure-report.json"
           handoff = root / "handoff.json"
           metrics = root / "metrics.jsonl"
@@ -270,7 +271,7 @@ jobs:
           required_missing = []
           inspection_data = None
           final = {}
-          for path, limit in ((checkpoint, 16 * 1024 * 1024), (report, 64 * 1024), (failure_report, 64 * 1024), (handoff, 64 * 1024), (metrics, 2 * 1024 * 1024), (process_error, 64 * 1024)):
+          for path, limit in ((checkpoint, 16 * 1024 * 1024), (report, 64 * 1024), (final_validation_path, 64 * 1024), (failure_report, 64 * 1024), (handoff, 64 * 1024), (metrics, 2 * 1024 * 1024), (process_error, 64 * 1024)):
               if path.exists() and (not path.is_file() or path.is_symlink() or path.stat().st_size > limit):
                   raise SystemExit(f"invalid or oversized runtime artifact: {path.name}")
           for path in (checkpoint, report, metrics):
@@ -306,6 +307,32 @@ jobs:
               final = json.loads(report.read_text(encoding="utf-8"))
               if final.get("model_id") != "xynoos-cyber-0.1" or final.get("experiment_id") != experiment_id or not final.get("counters"):
                   raise SystemExit("invalid final report")
+          final_validation_state = None
+          if final_validation_path.exists():
+              state_bytes = final_validation_path.read_bytes()
+              final_validation_state = json.loads(state_bytes)
+              state_digest = final_validation_state.get("state_sha256")
+              digest_field = f'"state_sha256":"{state_digest}",'.encode("ascii") if isinstance(state_digest, str) else b""
+              serialized_state = state_bytes[:-1] if state_bytes.endswith(b"\n") else b""
+              if (
+                  not re.fullmatch(r"[0-9a-f]{64}", state_digest or "")
+                  or not serialized_state
+                  or serialized_state.count(digest_field) != 1
+                  or hashlib.sha256(serialized_state.replace(digest_field, b"", 1)).hexdigest() != state_digest
+              ):
+                  raise SystemExit("invalid final-validation state checksum")
+              expected_report_binding = {
+                  "state_sha256": final_validation_state.get("state_sha256"),
+                  "checkpoint_sha256": final_validation_state.get("checkpoint_sha256"),
+                  "parameter_sha256": final_validation_state.get("parameter_sha256"),
+                  "optimizer_step": final_validation_state.get("optimizer_step"),
+                  "checkpoint_sequence": final_validation_state.get("checkpoint_sequence"),
+                  "validation_supervised_tokens": final_validation_state.get("validation_supervised_tokens_after"),
+              }
+              if final.get("final_validation") != expected_report_binding:
+                  raise SystemExit("final report final-validation binding mismatch")
+          elif final.get("final_validation") is not None:
+              raise SystemExit("final report references missing final-validation state")
           if os.environ.get("EXECUTION_OUTCOME") == "success":
               config_data = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))
               expected_updates = config_data["schedule"]["total_updates"]
@@ -334,6 +361,8 @@ jobs:
                   required_missing.append("training-resource-cap-attempt_runtime_ns")
               if counters.get("validation_supervised_tokens", 0) <= 0:
                   required_missing.append("final-validation-supervised-tokens")
+              if final_validation_state is None:
+                  required_missing.append("durable-final-validation-state")
               if len(validation_events) != 1:
                   required_missing.append("exactly-one-final-validation-event")
               else:
@@ -351,6 +380,33 @@ jobs:
                       or not math.isfinite(validation_loss)
                   ):
                       required_missing.append("complete-finite-full-sequence-validation")
+                  if final_validation_state is not None:
+                      state_event = final_validation_state.get("event", {})
+                      if (
+                          final_validation_state.get("schema_version") != 1
+                          or final_validation_state.get("status") != "complete"
+                          or final_validation_state.get("experiment_id") != experiment_id
+                          or final_validation_state.get("repository_id") != config_data.get("repository_id")
+                          or final_validation_state.get("source_sha") != os.environ["SOURCE_SHA"]
+                          or final_validation_state.get("config_sha256") != os.environ["CONFIG_SHA256"]
+                          or final_validation_state.get("dataset_id") != config_data.get("dataset_id")
+                          or final_validation_state.get("dataset_sha256") != config_data.get("dataset_manifest_sha256")
+                          or final_validation_state.get("tokenizer_sha256") != config_data.get("tokenizer_sha256")
+                          or final_validation_state.get("optimizer_step") != expected_updates
+                          or final_validation_state.get("parameter_sha256") != (inspection_data or {}).get("parameter_sha256")
+                          or not re.fullmatch(r"[0-9a-f]{64}", final_validation_state.get("checkpoint_sha256", ""))
+                          or state_event.get("final_validation") is not True
+                          or state_event.get("optimizer_step") != expected_updates
+                          or state_event.get("checkpoint_sequence") != final_validation_state.get("checkpoint_sequence")
+                          or state_event.get("checkpoint_sha256") != final_validation_state.get("checkpoint_sha256")
+                          or state_event.get("parameter_sha256") != (inspection_data or {}).get("parameter_sha256")
+                          or state_event.get("validation_supervised_tokens") != counters.get("validation_supervised_tokens")
+                          or final_validation_state.get("validation_supervised_tokens_after") != counters.get("validation_supervised_tokens")
+                          or final_validation_state.get("cumulative_work", 0) > counters.get("cumulative_work", -1)
+                          or final_validation_state.get("active_runtime_ns", 0) > counters.get("cumulative_runtime_ns", -1)
+                          or any(validation_event.get(key) != value for key, value in state_event.items())
+                      ):
+                          required_missing.append("final-validation-checkpoint-and-parameter-binding")
               update_norm = final.get("last_parameter_update_norm")
               if not isinstance(update_norm, (int, float)) or not math.isfinite(update_norm) or update_norm <= 0:
                   required_missing.append("nonzero-final-parameter-update")
@@ -429,6 +485,8 @@ jobs:
               "metrics_sha256": hashlib.sha256(metrics.read_bytes()).hexdigest() if metrics.exists() else None,
               "final_report_bytes": report.stat().st_size if report.exists() else None,
               "final_report_sha256": hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else None,
+              "final_validation_state_bytes": final_validation_path.stat().st_size if final_validation_path.exists() else None,
+              "final_validation_state_sha256": hashlib.sha256(final_validation_path.read_bytes()).hexdigest() if final_validation_path.exists() else None,
               "validation_scoring_bytes": validation_score.stat().st_size if validation_score.exists() else None,
               "validation_scoring_sha256": hashlib.sha256(validation_score.read_bytes()).hexdigest() if validation_score.exists() else None,
               "failure_report_sha256": hashlib.sha256(failure_report.read_bytes()).hexdigest() if failure_report.exists() else None,
@@ -441,7 +499,7 @@ jobs:
           for path, limit in ((inspection, 64 * 1024), (validation_score, 256 * 1024), (integrity_path, 64 * 1024)):
               if path.exists() and (not path.is_file() or path.is_symlink() or path.stat().st_size > limit):
                   raise SystemExit(f"invalid or oversized generated artifact: {path.name}")
-          upload = [path for path in (report, failure_report, metrics, handoff, inspection, validation_score, integrity_path, process_error) if path.exists()]
+          upload = [path for path in (report, final_validation_path, failure_report, metrics, handoff, inspection, validation_score, integrity_path, process_error) if path.exists()]
           if sum(path.stat().st_size for path in upload) > 2 * 1024 * 1024:
               raise SystemExit("uploadable logs and reports exceed the 2 MiB artifact cap")
           PY
@@ -469,6 +527,7 @@ jobs:
           name: xynoos-native-cpu-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/final-report.json
+            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/final-validation.json
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/failure-report.json
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/metrics.jsonl
             ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/handoff.json
