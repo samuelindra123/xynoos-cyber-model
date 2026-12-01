@@ -329,10 +329,13 @@ jobs:
                   "checkpoint_sequence": final_validation_state.get("checkpoint_sequence"),
                   "validation_supervised_tokens": final_validation_state.get("validation_supervised_tokens_after"),
               }
-              if final.get("final_validation") != expected_report_binding:
-                  raise SystemExit("final report final-validation binding mismatch")
-          elif final.get("final_validation") is not None:
-              raise SystemExit("final report references missing final-validation state")
+              if report.exists():
+                  if final.get("final_validation") != expected_report_binding:
+                      required_missing.append("final-report-final-validation-binding")
+              else:
+                  required_missing.append("final-report-final-validation-binding")
+          elif report.exists() and final.get("final_validation") is not None:
+              required_missing.append("final-report-references-missing-final-validation-state")
           if os.environ.get("EXECUTION_OUTCOME") == "success":
               config_data = json.loads(Path(os.environ["CONFIG_ABS"]).read_text(encoding="utf-8"))
               expected_updates = config_data["schedule"]["total_updates"]

@@ -233,8 +233,8 @@ jobs:
         run: |
           for profile in debug release; do
             total=$(awk '/^test result: ok[.] / { count += $4 } END { print count }' "$RUNNER_TEMP/$profile-tests.txt")
-          test "$total" -eq 214
-          printf '%s matches the 205 accepted checks plus five Objective A v4 dataset/scorer/NLL controls, one output lock-release regression, one checkpoint tail-mismatch regression, one validation runtime-deadline regression, and one finalization runtime-limit regression\n' "$profile"
+          test "$total" -eq 216
+          printf '%s matches the 205 accepted checks plus five Objective A v4 dataset/scorer/NLL controls, one output lock-release regression, one checkpoint tail-mismatch regression, one validation runtime-deadline regression, one finalization runtime-limit regression, and two final-validation recovery controls\n' "$profile"
           done
 
       - name: Measure isolated Transformer reference passes
