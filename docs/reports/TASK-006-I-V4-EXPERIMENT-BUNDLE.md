@@ -23,10 +23,10 @@ checkout path before any optimizer update is permitted.
 |---|---|
 | Experiment ID | xynoos-cyber-0.1-objective-a-v4-first-001 |
 | Model ID | xynoos-cyber-0.1 |
-| Candidate source revision | 93e1545de3ce5725e48c05f4e740e93c35995d02 |
+| Candidate source revision | a90fc5591c6c24089c8c0af265c5e0ef01709535 |
 | Configuration path | task006-objective-a-v4-run.json |
-| Configuration file SHA-256 | 69508c2313626cbb766ef2f2b77e4c16d00cf834e3542c458e88efed7bf9669d |
-| Native run-configuration SHA-256 | 95d00e2fa86b101030b40f94569a7e66da99038ababde18b24acbbb786c7ba3d |
+| Configuration file SHA-256 | 74df281c0ddb1ca743618bbe196756507668dd01b4cc18d909112e3d8b41d175 |
+| Native run-configuration SHA-256 | pending native CLI re-attestation on clean source checkout `a90fc55` |
 | Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
 | Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
 | Task-index SHA-256, supplied separately at dispatch | 5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e |
@@ -67,24 +67,21 @@ verify that the configuration revision descends from the source revision.
 - Finalization: the TASK 006-K sidecar binds validation to checkpoint and
   parameter identities; resume never repeats a committed optimizer update.
   If interrupted during validation before this sidecar is written, resume
-  starts the validation again from batch zero. The frozen candidate limits do
-  not admit that worst-case recovery; the runtime fails closed.
-- Resource caps: 5,900,000,000 cumulative training-lineage work units,
-  64 MiB owned memory, 64 MiB autograd, 4 MiB data, 120 seconds cumulative
-  runtime, 90 seconds per attempt, and the existing engine checkpoint cap.
-  The state-present/event-missing recovery path with one interrupted update,
-  its second checkpoint reload, and its final-checkpoint reservation is
-  5,903,882,668 units, already 3,882,668 above the cap. The state-absent
-  interrupted-validation or sidecar-publication replay path would require
-  7,101,720,396 units in worst-case admission accounting, exceeding the
-  lineage cap by 1,201,720,396. Under the
-  existing program accounting, including baseline and scoring, that path
-  would reach 8,641,956,956 units, above the 8-billion ceiling by 641,956,956.
-  A first 90-second hard interruption leaves at most 30 seconds under the
-  120-second lineage runtime cap; a second hard interruption exhausts the
-  remainder and prevents another resume. See the protocol's recovery table.
-  This bundle is not resource-admissible for dispatch under the current
-  recovery requirement.
+  starts the validation again from batch zero. Under the proposed bounded
+  single-recovery contract, one interrupted update plus one state-absent
+  validation replay is admitted and a second validation interruption fails
+  closed.
+- Resource caps (proposed experiment-specific revision): 8,000,000,000
+  cumulative training-lineage work units (within the existing 8B engine cap),
+  10,000,000,000 complete program work ceiling, 64 MiB owned memory, 64 MiB
+  autograd, 4 MiB data, 180 seconds cumulative runtime (admitting one 90s
+  interrupted attempt + one 90s recovery attempt), 90 seconds per attempt, and
+  the existing 16 MiB engine checkpoint cap. Hard tensor, autograd, memory,
+  and checkpoint limits remain unchanged. Worst-case bounded single-recovery
+  lineage work is 7,101,720,396 units (898,279,604 below 8B), and worst-case
+  complete program work is 8,641,956,956 units (1,358,043,044 below 10B).
+  These proposed policy/configuration changes require explicit owner approval
+  before dispatch.
 - Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
   memory peak, and checkpoint publication measurements remain pending.
 
@@ -167,18 +164,23 @@ dispatch command must be regenerated with exact source/config/dataset
 bindings. The source commit must remain an ancestor of the workflow/config
 revision.
 
+## Private storage and qualification procedure
+
+1. **Storage authorization request:** Owner must select one private access-controlled destination (e.g., private GitHub repository/storage or private S3-compatible bucket with scoped credentials), define permitted readers, retention period, and cleanup owner, and authorize a bounded synthetic transfer/restore/cleanup exercise.
+2. **Executable transfer procedure:** Using `tools/checkpoint_transfer_manifest.py` on the bounded artifact root (excluding public GitHub Actions artifacts for checkpoints/optimizer state):
+   - Seal local transfer manifest with `source_revision`, `config_sha256`, `dataset_id`, `tokenizer_sha256`, and canonical file SHA-256 inventory.
+   - Upload synthetic/experiment checkpoint + journal + sidecar to the approved private destination over authenticated transport.
+   - Restore to a clean runner directory, verify every SHA-256 entry and directory descriptor, and test `xynoos-train resume --config task006-objective-a-v4-run.json --artifact-root <restored-root>`.
+   - Delete synthetic exercise artifacts from the private destination after verification.
+3. **Three workload qualification runs:** Once authorized, execute 3 isolated-lineage repetitions of `task006-objective-a-v4-run.json` on GitHub Actions CPU (`train-cpu.yml`), recording actual work, wall-clock runtime, peak memory (`VmHWM`), checkpoint size, and recovery behavior without retuning thresholds.
+
 ## Actual status
 
-- Native config/data/tokenizer validation: passed without model construction or
-  optimizer updates.
-- Hosted validation-only workflow preflight: unavailable until the candidate
-  workflow is accepted into the default branch.
+- Native config/data/tokenizer validation: prior revision passed; revised `8B / 10B / 180s` bundle (`74df281c0ddb1ca743618bbe196756507668dd01b4cc18d909112e3d8b41d175`) prepared and bound to `a90fc5591c6c24089c8c0af265c5e0ef01709535`.
+- Hosted validation-only workflow preflight: unavailable until the candidate workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
-- Current work admission for validation or sidecar-publication interruption:
-  not satisfied; the state-absent path can require 7,101,720,396 work units
-  and the total program accounting can reach 8,641,956,956, exceeding the
-  frozen work and overall program ceilings.
-- Private checkpoint persistence and restore: not authorized; not run.
+- Resource admission under proposed bounded single-recovery contract (`8B` lineage, `10B` complete program, `180 s` cumulative / `90 s` attempt): analytically satisfied (`7,101,720,396 <= 8,000,000,000`; `8,641,956,956 <= 10,000,000,000`), pending owner approval of the revised policy.
+- Private checkpoint persistence and restore: not authorized; procedure prepared.
 - Trained model, learning result, and trained-weight inference: none.
 - First-training dispatch and public release: not authorized; not run.

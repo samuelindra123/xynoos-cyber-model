@@ -36,6 +36,16 @@ uncreated. It does not assert capability or publication.
 - Source code is licensed under Apache-2.0. Model-weight, dataset, and any
   generated artifact licensing require separate review.
 
+## Draft release checklist (Milestone H)
+
+- **Code vs. weight/dataset licensing:** Repository source code is Apache-2.0 (`LICENSE`). Model weights (`xynoos-cyber-0.1`) and synthetic dataset (`task006-objective-a-v4`) require separate explicit owner licensing/provenance approval prior to public distribution.
+- **Exclusion invariant:** Optimizer journals, private recovery checkpoints, credentials, and private/hidden evaluation artifacts must never be published.
+- **Draft reproduction command (post-acceptance):**
+  `xynoos-train run --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>`
+  followed by native inference verification:
+  `xynoos-train infer --checkpoint <qualified-checkpoint> --prompt "..."`
+- **Draft release tag & title:** `v0.1.0` — `XYNOOS Cyber 0.1 (Experimental Synthetic Parity Release)` (tag creation and publication blocked until learning qualification, trained-weight inference, and owner publication approval pass).
+
 ## Release gates still open
 
 - Owner acceptance and integration of the engine candidate, including TASK

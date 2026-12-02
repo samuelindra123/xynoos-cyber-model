@@ -181,7 +181,7 @@ jobs:
               "owned_memory_bytes": (limits["owned_memory_bytes"], 64 * 1024 * 1024),
               "data_allowance_bytes": (memory["data_allowance_bytes"], 4 * 1024 * 1024),
               "autograd.bytes": (autograd["bytes"], 64 * 1024 * 1024),
-              "max_runtime_seconds": (limits["max_runtime_seconds"], 120),
+              "max_runtime_seconds": (limits["max_runtime_seconds"], 180),
               "max_attempt_runtime_seconds": (limits["max_attempt_runtime_seconds"], 90),
               "checkpoint_every_updates": (limits["checkpoint_every_updates"], 24),
               "validation_every_updates": (limits["validation_every_updates"], 24),

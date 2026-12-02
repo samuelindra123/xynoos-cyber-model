@@ -35,9 +35,10 @@ The candidate schedule performs 14 successful optimizer updates, one microbatch 
 | Gradient clipping | global norm `1.0` |
 | Scheduled updates / maximum attempts | `14 / 15` |
 | Consumed-token cap / supervised-token cap | `480 / 480`; planned first-pass supervised use is `95` |
-| Training-lineage cumulative-work cap | `5,900,000,000` units |
-| Owned memory / autograd / data allowance | `64 MiB / 64 MiB / 4 MiB` |
-| Checkpoint maximum / active runtime / attempt runtime | `16 MiB / 120 s / 90 s` |
+| Training-lineage cumulative-work cap (proposed) | `8,000,000,000` units (raised from `5,900,000,000`; within hard engine 8B cap) |
+| Complete program work cap (proposed) | `10,000,000,000` units (covers 8B lineage + init + baseline + scorer) |
+| Owned memory / autograd / data allowance | `64 MiB / 64 MiB / 4 MiB` (unchanged hard engine caps) |
+| Checkpoint maximum / active runtime / attempt runtime | `16 MiB` / `180 s` (proposed, was `120 s`) / `90 s` |
 | Checkpoint / validation cadence | every `1` update / final update `14` only |
 | Baseline work allowance / validation scorer cap | `900,000,000` / `600,000,000` work units; `64 MiB`; `90 s` |
 
@@ -69,15 +70,18 @@ Work is reserved conservatively by the existing runtime, not extrapolated from t
 | Finalization resume final-checkpoint reservation | maximum checkpoint publication | 16,777,216 |
 | One interrupted finalization recovery I/O | state read + two maximum metrics reads + event republish | 4,325,376 |
 | Normal plus one update and state-present finalization recovery |  | 5,903,882,668 |
-| Training-lineage configured cap | fixed candidate limit | 5,900,000,000 |
-| Amount above cap for state-present recovery | 5,903,882,668 − 5,900,000,000 | 3,882,668 |
+| Training-lineage configured cap (prior / proposed) | bounded single-recovery proposal | 5,900,000,000 / 8,000,000,000 |
 | Additional charged work if validation or sidecar publication is interrupted | one full reserved validation pass + retained sidecar precharge | 1,200,065,952 |
 | Normal plus update retry and state-absent validation replay | 5,903,882,668 − 2,228,224 + 1,200,065,952 | 7,101,720,396 |
-| Amount above the configured lineage cap | 7,101,720,396 − 5,900,000,000 | 1,201,720,396 |
+| Lineage headroom under proposed 8B cap | 8,000,000,000 − 7,101,720,396 | 898,279,604 |
+| Complete program total (worst-case lineage + 2×init + baseline + scorer) | 7,101,720,396 + 40,236,560 + 900,000,000 + 600,000,000 | 8,641,956,956 |
+| Complete program headroom under proposed 10B cap | 10,000,000,000 − 8,641,956,956 | 1,358,043,044 |
 
-The new baseline uses `822,524,224` measured units and fits its `900,000,000` allowance. The step-zero scorer uses `509,742,597` bounded work units and `42,538,860` bounded owned-memory bytes, below the `600,000,000` work and `64 MiB` memory limits. Its debug/release elapsed times are reported above. The candidate full training schedule has not been timed because optimizer updates on this experiment dataset are not authorized; its resource admission remains based on deterministic worst-case work reservations and exact stream bounds. The `5.9B` training-lineage limit, `900M` baseline allowance, `600M` scorer cap, and existing `8B` program ceiling remain unchanged. The nominal cap-based analytical envelope (not including the state-absent validation replay below) is `5,900,000,000 + 2×20,118,280 + 900,000,000 + 600,000,000 = 7,440,236,560` units, leaving `559,763,440` below the existing `8B` ceiling. This is work admission, not a full provider-time qualification. No accepted engine ceiling is increased.
+The new baseline uses `822,524,224` measured units and fits its `900,000,000` allowance. The step-zero scorer uses `509,742,597` bounded work units and `42,538,860` bounded owned-memory bytes, below the `600,000,000` work and `64 MiB` memory limits. Its debug/release elapsed times are reported above. The candidate full training schedule has not been timed because optimizer updates on this experiment dataset are not authorized; its resource admission remains based on deterministic worst-case work reservations and exact stream bounds. Hard engine limits (tensor 64 MiB, autograd 64 MiB / 160M backward work, checkpoint 16 MiB, owned memory 64 MiB, data 4 MiB) remain unchanged.
 
-The `5,903,882,668` envelope covers one interrupted update plus the state-present/event-missing finalization path, including the second resume's checkpoint read and final-checkpoint reservation. It already exceeds the lineage cap by `3,882,668`. It does not cover interruption during validation before the final-validation state is published, including the narrow window after validation returns and its 65,536-unit sidecar precharge is durable but before atomic publication completes. In those cases, prior reservations remain charged, the state is absent, and resume reloads the checkpoint and reruns validation from the first batch. The publication-window precharge is also retained, adding 65,536 units to the failed attempt beyond the full 1,200,000,416-unit validation pass. Replacing state-present-only recovery I/O with the state-absent resume read gives a worst-case lineage total of `7,101,720,396`, exceeding the configured `5.9B` cap by `1,201,720,396`. The broad cap-based envelope including baseline and scoring allowances would require `8,641,956,956`, exceeding the `8B` program ceiling by `641,956,956`. The runtime fails closed when a replay cannot fit; it cannot guarantee successful recovery under the current work limits. A hard crash retains the active-attempt reservation: the first 90-second interruption leaves at most 30 seconds under the 120-second cumulative runtime cap; a second hard interruption in that remainder consumes it and prevents a third resume. Full replay duration remains unqualified. The v4 bundle is therefore not resource-admissible or dispatchable under its current recovery requirement. Do not increase a limit or dispatch under this bundle. The owner must authorize a scoped recovery/configuration change and a new immutable identity before training can proceed.
+Under the proposed bounded single-recovery contract (`8,000,000,000` lineage ceiling, `10,000,000,000` complete program ceiling, `90 s` attempt cap, `180 s` cumulative runtime cap):
+- **Work admission:** The `8,000,000,000` lineage ceiling admits one interrupted update (`356,640,564`) plus one state-absent validation/sidecar-publication replay (`7,101,720,396` total), leaving `898,279,604` units. Because a second validation replay requires `1,200,065,952 > 898,279,604`, a second interruption fails closed. Including `2×20,118,280` initialization, `900,000,000` baseline, and `600,000,000` scorer, worst-case complete program work is `8,641,956,956` (and cap-based `9,540,236,560`), within the proposed `10,000,000,000` program ceiling.
+- **Runtime admission:** Keeping `max_attempt_runtime_seconds = 90` and revising `max_runtime_seconds` from `120` to `180` admits one 90-second interrupted attempt plus one full 90-second recovery attempt (`90 + 90 = 180 s`), failing closed if the recovery attempt exhausts either cap. These revised experiment-specific limits are proposed and require explicit owner approval before training dispatch.
 
 ## Remaining gates and disposition
 
