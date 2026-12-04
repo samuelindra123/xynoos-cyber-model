@@ -364,6 +364,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
             let mut prepared = prepare(config_path).map_err(report)?;
             validate_program_work_authorization(
                 args.command,
+                &prepared.dataset_id,
                 prepared.program_work.is_some(),
                 args.approve_resource_policy,
                 args.authorize_training_run,
@@ -1077,11 +1078,16 @@ fn is_help_request(args: &[String]) -> bool {
 
 fn validate_program_work_authorization(
     command: CommandKind,
+    dataset_id: &str,
     has_program_work: bool,
     approve_resource_policy: bool,
     authorize_training_run: bool,
 ) -> CliResult<()> {
-    if !has_program_work || !matches!(command, CommandKind::Run | CommandKind::Resume) {
+    if !matches!(command, CommandKind::Run | CommandKind::Resume) {
+        return Ok(());
+    }
+    require_program_work_for_dataset(dataset_id, has_program_work)?;
+    if !has_program_work {
         return Ok(());
     }
     if !approve_resource_policy {
@@ -1337,7 +1343,6 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     .map_err(|error| format!("process attempt limit: {error:?}"))?;
     let program_work =
         parse_program_work_budget(top.get("program_work"), run_limits.cumulative_work())?;
-    require_program_work_for_dataset(string_value(top, "dataset_id")?, program_work.is_some())?;
     let autograd_obj = object(
         required(top, "autograd")?,
         &["bytes", "values", "operations", "work"],
@@ -3089,24 +3094,79 @@ mod tests {
 
     #[test]
     fn objective_a_workflow_runs_require_separate_policy_and_run_authorization() {
-        assert!(require_program_work_for_dataset(OBJECTIVE_A_V4_DATASET_ID, false).is_err());
-        assert!(require_program_work_for_dataset(OBJECTIVE_A_V4_DATASET_ID, true).is_ok());
-        assert!(require_program_work_for_dataset("other-dataset", false).is_ok());
         assert!(
-            validate_program_work_authorization(CommandKind::Run, true, false, false)
-                .unwrap_err()
-                .contains("--approve-resource-policy")
+            validate_program_work_authorization(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                false,
+                true,
+                true
+            )
+            .unwrap_err()
+            .contains("immutable program_work envelope")
         );
         assert!(
-            validate_program_work_authorization(CommandKind::Resume, true, true, false)
-                .unwrap_err()
-                .contains("--authorize-training-run")
+            validate_program_work_authorization(
+                CommandKind::Run,
+                "other-dataset",
+                false,
+                false,
+                false
+            )
+            .is_ok()
         );
-        assert!(validate_program_work_authorization(CommandKind::Run, true, true, true).is_ok());
         assert!(
-            validate_program_work_authorization(CommandKind::Validate, true, false, false).is_ok()
+            validate_program_work_authorization(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                true,
+                false,
+                false
+            )
+            .unwrap_err()
+            .contains("--approve-resource-policy")
         );
-        assert!(validate_program_work_authorization(CommandKind::Run, false, false, false).is_ok());
+        assert!(
+            validate_program_work_authorization(
+                CommandKind::Resume,
+                OBJECTIVE_A_V4_DATASET_ID,
+                true,
+                true,
+                false
+            )
+            .unwrap_err()
+            .contains("--authorize-training-run")
+        );
+        assert!(
+            validate_program_work_authorization(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                true,
+                true,
+                true
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_program_work_authorization(
+                CommandKind::Validate,
+                OBJECTIVE_A_V4_DATASET_ID,
+                false,
+                false,
+                false
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_program_work_authorization(
+                CommandKind::Run,
+                "other-dataset",
+                false,
+                false,
+                false
+            )
+            .is_ok()
+        );
 
         let parsed = parse_args(vec![
             "run".into(),
