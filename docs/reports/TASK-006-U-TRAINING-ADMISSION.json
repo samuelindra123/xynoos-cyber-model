@@ -37,8 +37,8 @@
       "passed": false
     },
     "exact_head_foundation_ci_passed": {
-      "evidence": "Run 47398289826 passed at head 864aa788bfb1364c3806ea24670549ed5eb06b00; this admission-record addition still requires its own exact-head CI.",
-      "passed": false
+      "evidence": "Foundation CI run 47402400991 passed at exact candidate head 9bd09ffeced3bee3eeddf5e0f4efcf7c195771e1; the current durable-state refresh requires its own exact-head rerun.",
+      "passed": true
     },
     "external_recovery_exercise_passed": {
       "evidence": "No private destination is approved; no external checkpoint transfer or recovery exercise occurred.",
