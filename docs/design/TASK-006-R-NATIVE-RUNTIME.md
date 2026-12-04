@@ -22,7 +22,7 @@ xynoos-train generate --config CONFIG.json --artifact-root ABSOLUTE_DIR --prompt
 
 ## Immutable JSON configuration schema v2
 
-The UTF-8 JSON file is limited to 16 KiB. Every listed key is required; there are no unlimited defaults. Unknown keys are rejected at every object level. Relative data paths resolve against the config file; absolute paths are accepted by the local CLI. All paths reject parent traversal and symlink components. The manual GitHub workflow requires relative data paths below the configuration directory.
+The UTF-8 JSON file is limited to 16 KiB. Every required key is present; there are no unlimited defaults. Only `evaluation` and `program_work` are optional at the top level. Unknown keys are rejected at every object level. Relative data paths resolve against the config file; absolute paths are accepted by the local CLI. All paths reject parent traversal and symlink components. The manual GitHub workflow requires relative data paths below the configuration directory.
 
 | Field | Required value or constraints |
 |---|---|
@@ -36,7 +36,8 @@ The UTF-8 JSON file is limited to 16 KiB. Every listed key is required; there ar
 | `dataset_id`, `dataset_manifest_sha256`, `tokenizer_sha256` | Exact admitted identities; each digest is lowercase SHA-256 where applicable |
 | `optimizer` | Exactly `beta1`, `beta2`, `epsilon`, `weight_decay`; validated by the existing AdamW constructor |
 | `schedule` | Exactly `total_updates`, `warmup_updates`, `peak_rate`, `final_rate`; validated by the existing one-based schedule |
-| `limits` | Exactly `microbatches_per_update`, `max_updates`, consumed/supervised token caps, cumulative work, owned-memory bytes, cumulative and per-attempt runtime seconds, checkpoint cadence and validation cadence; each positive and within existing project maxima |
+| `limits` | Exactly `microbatches_per_update`, `max_updates`, consumed/supervised token caps, cumulative work, owned-memory bytes, cumulative and per-attempt runtime seconds, maximum process attempts, checkpoint cadence and validation cadence; each positive and within existing project maxima |
+| `program_work` | Optional in the generic CLI; when supplied, all work-ceiling and one-recovery fields are required and aggregate checked. The Objective A v4 workflow requires this object and checks its 10B program ceiling. |
 | `memory` | Exactly `data_allowance_bytes`; checked with the existing `TrainingMemoryPlan` |
 | `autograd` | Exactly byte, value, operation and work caps; values may not exceed existing `ResourceLimits` |
 | `gradient_clip` | `null` or a finite positive number |
@@ -76,6 +77,17 @@ Until a separately authorized learning run produces a trained checkpoint, genera
 | `process.stderr` | Detached child stderr, when using `--detach` |
 | `process.pid` | Atomically published PID/start-time/boot-ID handshake after journal-lock acquisition; stale identity cleanup compares the process incarnation and never decides lock ownership. |
 | `stop.request` | Latched safe-boundary stop request |
+
+The journal format is v2. `process_attempts` counts admitted native `run` and
+`resume` processes and is incremented in the durable journal before model
+work. `attempted_updates` separately counts precharged optimizer-update
+attempts; it is not the count of successful optimizer updates or process
+starts. `begin_attempt` reserves `min(per-attempt runtime, remaining
+cumulative runtime)`. A crash charges the remaining reservation on resume;
+orderly completion records measured time and releases the unused portion.
+The Objective A v4 config sets a maximum of two processes (one initial run
+plus one recovery). A third start is rejected even when work or runtime
+budgets remain.
 
 The lineage journal’s unkeyed SHA-256 detects accidental corruption but does not authenticate the artifact directory. Local artifact storage is trusted. Advisory locks assume the supported local Linux/POSIX filesystem semantics; remote filesystem lock behavior is unsupported. Sidecar initialization writes and syncs a sibling staging file, atomically publishes it without replacing existing identity, syncs the directory and removes staging. An interruption before publication leaves removable staging; an interruption after publication leaves a complete sidecar that can be verified and reused only in the pre-journal state. Symlink checks have TOCTOU limits; hostile directory races and power loss beyond requested sync operations are unsupported. Runtime and shutdown checks are safe-point based. Synchronous kernels and filesystem operations can exceed a nominal runtime deadline.
 

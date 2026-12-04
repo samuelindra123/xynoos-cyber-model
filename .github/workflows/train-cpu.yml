@@ -24,6 +24,11 @@ on:
         required: true
         default: false
         type: boolean
+      approve_resource_policy:
+        description: Owner approval to activate the provisional Objective A v4 resource envelope
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -41,6 +46,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Fail closed while the provisional resource policy lacks owner approval
+        if: ${{ inputs.authorize_training_run && !inputs.approve_resource_policy }}
+        shell: bash
+        run: |
+          echo "::error::The Objective A v4 resource envelope is provisional. Record explicit owner approval with approve_resource_policy=true before training."
+          exit 1
+
       - name: Fail closed while private checkpoint persistence is unavailable
         if: ${{ inputs.authorize_training_run }}
         shell: bash
@@ -74,6 +86,7 @@ jobs:
           CONFIG_WORKSPACE: ${{ github.workspace }}/config-revision
           SOURCE_WORKSPACE: ${{ github.workspace }}/source
           RUN_AUTHORIZED: ${{ inputs.authorize_training_run }}
+          RESOURCE_POLICY_APPROVED: ${{ inputs.approve_resource_policy }}
         run: |
           python3 - <<'PY'
           import hashlib
@@ -204,6 +217,10 @@ jobs:
               raise SystemExit("supervised_tokens may not exceed consumed_tokens")
           if os.environ["RUN_AUTHORIZED"] not in ("true", "false"):
               raise SystemExit("invalid authorization input")
+          if os.environ["RESOURCE_POLICY_APPROVED"] not in ("true", "false"):
+              raise SystemExit("invalid resource-policy approval input")
+          if os.environ["RUN_AUTHORIZED"] == "true" and os.environ["RESOURCE_POLICY_APPROVED"] != "true":
+              raise SystemExit("training requires explicit approval of the provisional resource policy")
           program = config.get("program_work")
           program_fields = (
               "ceiling",

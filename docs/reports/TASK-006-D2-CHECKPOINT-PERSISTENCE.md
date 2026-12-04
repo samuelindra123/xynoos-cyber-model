@@ -21,7 +21,7 @@ setting was changed.
 | Artifact | Role | Required for resume | Integrity or handling |
 |---|---|---:|---|
 | `experiment.json` | Immutable experiment identity and artifact digests | Yes | Preserve byte-for-byte |
-| `run.journal` | Monotone cumulative work, runtime, and checkpoint sequence | Yes | Preserve with the checkpoint |
+| `run.journal` | Monotone work, active/reserved runtime, attempted updates, process attempts, and checkpoint sequence | Yes | Preserve with the checkpoint; v2 is identity-bound |
 | `checkpoint.xyckpt` | Parameters, optimizer, scheduler, RNG, counters, and cursor | Yes | SHA-256 verified by the codec and CLI |
 | Immutable training config | Model, optimizer, scheduler, budgets, and paths | Yes | Keep with its exact source revision |
 | Dataset manifest and payloads | Ordered training/validation/test identity | Yes | Preserve the admitted dataset snapshot |

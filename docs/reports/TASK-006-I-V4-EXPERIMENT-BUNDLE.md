@@ -7,15 +7,15 @@ owner-accepted, dispatch-authorized, or ready to run. A later accepted source
 revision, configuration change, dataset/tokenizer change, or protocol change
 requires a new configuration identity.
 
-The native CLI's non-training validate command returned status valid for the
-exact canonical configuration file below, using its repository-relative data
-paths and source revision 93e1545de3ce5725e48c05f4e740e93c35995d02. That
-command did not construct the Transformer, apply an optimizer update, or
-create a checkpoint. It reported run-configuration digest
-95d00e2fa86b101030b40f94569a7e66da99038ababde18b24acbbb786c7ba3d. The
-configuration file's raw bytes have the separate SHA-256 below. The candidate
-workflow's validation-only preflight is still required to verify the hosted
-checkout path before any optimizer update is permitted.
+The native CLI's non-training `validate` command passed at the exact source
+revision below. It did not construct the Transformer, apply an optimizer
+update, or create a checkpoint. To keep the attested source checkout clean,
+the local preflight used an ephemeral config file whose three data-path fields
+were absolute paths to the same checked-out dataset and tokenizer. The typed
+run-configuration digest is unaffected by those path fields. The raw SHA-256
+below was independently computed from the exact tracked compact JSON bytes.
+The hosted workflow must still validate the exact repository-relative config
+bytes on the default branch before any optimizer update is permitted.
 
 ## Immutable identities
 
@@ -23,10 +23,10 @@ checkout path before any optimizer update is permitted.
 |---|---|
 | Experiment ID | xynoos-cyber-0.1-objective-a-v4-first-001 |
 | Model ID | xynoos-cyber-0.1 |
-| Candidate source revision | a90fc5591c6c24089c8c0af265c5e0ef01709535 |
+| Candidate source revision | f66fc003c1adede9bc77a1f126a9a6c8e616e6b5 |
 | Configuration path | task006-objective-a-v4-run.json |
-| Configuration file SHA-256 | 74df281c0ddb1ca743618bbe196756507668dd01b4cc18d909112e3d8b41d175 |
-| Native run-configuration SHA-256 | pending native CLI re-attestation on clean source checkout `a90fc55` |
+| Configuration file SHA-256 | 3c1aebde5b22f4e30a6ec4857ce259f200fb34ef6851621bb1bb5a57f62d255e |
+| Native run-configuration SHA-256 | 4aee6a947c321c8027b7104ea87d12f57ed4bf07eda34a7bd68175396996b168 |
 | Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
 | Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
 | Task-index SHA-256, supplied separately at dispatch | 5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e |
@@ -57,7 +57,18 @@ verify that the configuration revision descends from the source revision.
 - Optimizer: native AdamW, beta1 0.9, beta2 0.999, epsilon 1e-8, weight decay
   0.01.
 - Schedule: 14 successful optimizer updates, zero warmup, linear decay from
-  1e-3 to 1e-4; maximum attempt count 15 allows one bounded retry.
+  1e-3 to 1e-4; 15 is the maximum precharged optimizer-update attempts,
+  allowing one failed update beyond the 14-update schedule.
+- Process recovery: the separate `max_process_attempts` limit is 2: one
+  initial `run` process and at most one `resume` process. `run.journal` v2
+  increments this count durably before model work. A third process is rejected
+  even if update and runtime budgets remain.
+- Runtime reservation: each admitted process reserves
+  `min(90 s, remaining cumulative runtime)` before model work. A crash charges
+  the full outstanding reservation on resume; orderly completion records
+  measured time and releases the unused reservation. The two process slots,
+  180-second cumulative cap, and 90-second per-process cap are independent
+  constraints.
 - Gradient clipping: global norm 1.0.
 - Checkpointing: step-zero checkpoint, checkpoint every update, and final
   checkpoint; maximum checkpoint size 16 MiB.
@@ -77,11 +88,14 @@ verify that the configuration revision descends from the source revision.
   autograd, 4 MiB data, 180 seconds cumulative runtime (admitting one 90s
   interrupted attempt + one 90s recovery attempt), 90 seconds per attempt, and
   the existing 16 MiB engine checkpoint cap. Hard tensor, autograd, memory,
-  and checkpoint limits remain unchanged. Worst-case bounded single-recovery
-  lineage work is 7,101,720,396 units (898,279,604 below 8B), and worst-case
-  complete program work is 8,641,956,956 units (1,358,043,044 below 10B).
-  These proposed policy/configuration changes require explicit owner approval
-  before dispatch.
+  and checkpoint limits remain unchanged. The executable program-work
+  preflight checks both the required recovery total (`8,641,956,956`) and the
+  sum of all allocated ceilings (`9,540,236,560`) against the 10B program
+  ceiling. The state-absent lineage recovery requirement is `7,101,720,396`,
+  leaving `898,279,604`; another `1,200,065,952` validation replay therefore
+  fails closed. The runtime journal separately enforces at most two process
+  attempts. These resource policy changes remain provisional and require
+  explicit owner approval before activation or dispatch.
 - Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
   memory peak, and checkpoint publication measurements remain pending.
 
@@ -125,8 +139,10 @@ destination, authorizes the synthetic transfer/restore/cleanup exercise, and a
 reviewed workflow change implements and verifies that path.
 
 The workflow's 10-minute job timeout and 240-second process wrapper are
-outer bounds; the configuration's 120/90-second runtime limits govern the
-training lineage. GitHub Actions cancellation and the workflow's TERM path
+outer bounds; the configuration's 180/90-second runtime limits govern the
+training lineage. The workflow requires a separate `approve_resource_policy`
+input in addition to run-specific training authorization. GitHub Actions
+cancellation and the workflow's TERM path
 have not been exercised with private persistence, so survival and artifact
 retention after cancellation are not established. Any restored checkpoint
 must be verified against its SHA-256 manifest and lineage identity. Private
@@ -176,11 +192,11 @@ revision.
 
 ## Actual status
 
-- Native config/data/tokenizer validation: prior revision passed; revised `8B / 10B / 180s` bundle (`74df281c0ddb1ca743618bbe196756507668dd01b4cc18d909112e3d8b41d175`) prepared and bound to `a90fc5591c6c24089c8c0af265c5e0ef01709535`.
+- Native non-training preflight: passed at source `f66fc003c1adede9bc77a1f126a9a6c8e616e6b5`; raw canonical config SHA-256 `3c1aebde5b22f4e30a6ec4857ce259f200fb34ef6851621bb1bb5a57f62d255e`; native run-config SHA-256 `4aee6a947c321c8027b7104ea87d12f57ed4bf07eda34a7bd68175396996b168`; program admission reported `8,641,956,956` required recovery work and `9,540,236,560` maximum admitted work against the 10B ceiling. The preflight used an ephemeral equivalent config with absolute data paths; the hosted workflow must verify the tracked raw digest and repository-relative paths.
 - Hosted validation-only workflow preflight: unavailable until the candidate workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
-- Resource admission under proposed bounded single-recovery contract (`8B` lineage, `10B` complete program, `180 s` cumulative / `90 s` attempt): analytically satisfied (`7,101,720,396 <= 8,000,000,000`; `8,641,956,956 <= 10,000,000,000`), pending owner approval of the revised policy.
+- Resource admission implementation: local synthetic journal and work-envelope tests pass; two process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. Independent review and exact-head hosted Foundation CI for these new changes remain pending.
 - Private checkpoint persistence and restore: not authorized; procedure prepared.
 - Trained model, learning result, and trained-weight inference: none.
 - First-training dispatch and public release: not authorized; not run.

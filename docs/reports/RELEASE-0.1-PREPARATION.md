@@ -24,10 +24,13 @@ uncreated. It does not assert capability or publication.
 - [Objective A v4 candidate run bundle](TASK-006-I-V4-EXPERIMENT-BUNDLE.md)
   and its canonical JSON configuration bind the proposed source, task stream,
   dataset, tokenizer, optimizer, limits, evaluation, and predeclared criteria.
-  Native non-training validation accepted the exact canonical file and
-  repository-relative data paths without constructing a model or applying
-  updates. The candidate workflow's hosted validation-only preflight is still
-  pending; the bundle remains non-dispatchable pending the listed gates.
+  Native non-training validation passed at the attested source without
+  constructing a model or applying updates. To keep the source checkout clean,
+  local validation used an ephemeral equivalent config with absolute data
+  paths; the raw SHA-256 is from the exact tracked canonical file. The hosted
+  workflow must still validate the exact repository-relative file. Resource
+  policy approval, private persistence, qualification, engine acceptance,
+  and run authorization remain open; the bundle is not dispatchable.
 - [Native inference report](TASK-007-NATIVE-INFERENCE-QUALIFICATION.md)
   documents software-path behavior using a synthetic zero-update checkpoint.
 - The native project CLI supports checkpoint inspection and inference. An
@@ -60,7 +63,8 @@ uncreated. It does not assert capability or publication.
   fail-closed guard currently rejects training-enabled dispatches until an
   approved persistence destination and tested restore path exist.
 - Explicit authorization for the exact accepted source, immutable run bundle,
-  provider, and training dispatch.
+  provider, and training dispatch; explicit approval of the provisional
+  resource policy is recorded separately through `approve_resource_policy`.
 - A genuine completed run that meets every frozen learning and resource
   criterion, followed by trained-weight native inference qualification.
 - Artifact checksum, data provenance and rights review, weight-license
