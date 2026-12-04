@@ -23,10 +23,10 @@ bytes on the default branch before any optimizer update is permitted.
 |---|---|
 | Experiment ID | xynoos-cyber-0.1-objective-a-v4-first-001 |
 | Model ID | xynoos-cyber-0.1 |
-| Candidate source revision | 03ad05bd036c56bf0ab47ef8c725fa0813f1715d |
+| Candidate source revision | cfd33e14f1d3816cc8f931a3f611e89706e66dce |
 | Configuration path | task006-objective-a-v4-run.json |
-| Configuration file SHA-256 | 7e0f09f1a56c541ff10a851d3e624ed8d17e6aa14d0d35e70d61704c9b3b9e52 |
-| Native run-configuration SHA-256 | 0a7cf41c9246abd218a7fc7610686d5ff9dd287f46966d11cc707f664eb6c6a4 |
+| Configuration file SHA-256 | d046a1e4e7e5b1d400e8778ba0fd90183e4b8334e030161e06974a07295c5314 |
+| Native run-configuration SHA-256 | dc1e32d25d42741c437be4c079075c92f8d335402fc3e69b1079e78016c0c4bf |
 | Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
 | Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
 | Task-index SHA-256, supplied separately at dispatch | 5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e |
@@ -131,15 +131,21 @@ and verifying that complete root, its continuation command is:
     xynoos-train resume --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>
 
 The path placeholder cannot be resolved until the owner selects a destination.
+The new `tools/checkpoint_transfer_store.py` supports immutable publish,
+interruption-resumable staging, verified restore, and approval-gated cleanup
+through a private POSIX directory. Its local synthetic path passes tests, and
+it requires `flock`, file and directory `fsync`, and atomic same-filesystem
+rename. No remote mount or provider has been selected or qualified.
+
 The candidate GitHub workflow currently uses a per-run ephemeral runner root
 and uploads bounded logs/reports only. It does not persist model checkpoints
 off-runner or restore them on a later runner. A fail-closed guard rejects
 `authorize_training_run=true` before checkout or build while private
-persistence is unavailable. No private destination has been approved, so the
-workflow's persistence and resume path is not implemented or verified. The
-run bundle is not dispatchable until the owner selects an access-controlled
-destination, authorizes the synthetic transfer/restore/cleanup exercise, and a
-reviewed workflow change implements and verifies that path.
+persistence is unavailable. The workflow's persistence and resume path is not
+integrated or verified. The run bundle is not dispatchable until the owner
+selects an access-controlled destination, authorizes the synthetic
+transfer/restore/cleanup exercise, and a reviewed workflow change implements
+and verifies that path.
 
 The workflow's 10-minute job timeout and 240-second process wrapper are
 outer bounds; the configuration's 180/90-second runtime limits govern the
@@ -170,37 +176,35 @@ but the required human quality review of this synthetic task and owner
 acceptance of the data/objective have not been recorded. They are separate
 admission gates and cannot be inferred from the passing corpus audit.
 
-The training workflow is currently absent from the default branch, the
-private-checkpoint persistence gate is unsatisfied, and the current resource
-envelope cannot support worst-case final-validation replay. A validation-only
-workflow dispatch was not possible: GitHub's workflow API returned 404 for
-this candidate-only workflow because it is not registered on the default
-branch. The exact config was validated locally by the native CLI against its
-attested source. No dispatch command is valid for this bundle. After an
-owner-approved recovery/resource resolution, owner acceptance, default-branch
-workflow availability, approved persistence, three authorized exact-provider
-measurements, and separate run-specific authorization, the bundle and its
-dispatch command must be regenerated with exact source/config/dataset
-bindings. The source commit must remain an ancestor of the workflow/config
-revision.
+The training workflow is currently absent from the default branch and the
+private-checkpoint persistence gate is unsatisfied. The proposed resource
+envelope admits one worst-case final-validation replay and fails closed on a
+second replay. A validation-only workflow dispatch was not possible:
+GitHub's workflow API returned 404 for this candidate-only workflow because
+it is not registered on the default branch. The exact config was validated
+locally by the native CLI against its attested source. No run command is
+currently admissible. After owner approval of the policy, candidate
+acceptance, default-branch workflow availability, private persistence
+integration and recovery exercise, three authorized exact-provider
+measurements, and separate run-specific authorization, dispatch the exact
+configuration using its recorded source/config/dataset bindings. For the
+current workflow, dispatch from the immutable candidate configuration
+revision, which is a descendant of the source commit; do not substitute the
+mutable `main` revision after a squash merge without verifying these bindings.
 
 ## Private storage and qualification procedure
 
-1. **Storage authorization request:** Owner must select one private access-controlled destination (e.g., private GitHub repository/storage or private S3-compatible bucket with scoped credentials), define permitted readers, retention period, and cleanup owner, and authorize a bounded synthetic transfer/restore/cleanup exercise.
-2. **Executable transfer procedure:** Using `tools/checkpoint_transfer_manifest.py` on the bounded artifact root (excluding public GitHub Actions artifacts for checkpoints/optimizer state):
-   - Seal local transfer manifest with `source_revision`, `config_sha256`, `dataset_id`, `tokenizer_sha256`, and canonical file SHA-256 inventory.
-   - Upload synthetic/experiment checkpoint + journal + sidecar to the approved private destination over authenticated transport.
-   - Restore to a clean runner directory, verify every SHA-256 entry and directory descriptor, and test `xynoos-train resume --config task006-objective-a-v4-run.json --artifact-root <restored-root>`.
-   - Delete synthetic exercise artifacts from the private destination after verification.
+1. **Storage authorization request:** Owner must select one access-controlled private POSIX mount/directory, confirm advisory-lock, fsync, and atomic-rename behavior, define permitted readers, retention period, cleanup owner, and credential scope, and authorize a bounded synthetic transfer/restore/cleanup exercise. A non-POSIX object store needs a separate provider adapter.
+2. **Executable transfer procedure:** Use `tools/checkpoint_transfer_manifest.py` to seal and verify the bounded package, then `tools/checkpoint_transfer_store.py publish|restore|delete` to copy through the selected private POSIX destination. The commands bind experiment ID, source revision, config digest, dataset ID, tokenizer digest, file inventory, and manifest digest; staged transfers can be safely repeated after interruption. See [TASK 006-D2 persistence instructions](TASK-006-D2-CHECKPOINT-PERSISTENCE.md). After restore, verify with native `status` and `inspect-checkpoint` before any authorized `resume`. Cleanup is identity- and digest-checked and requires `--approve-cleanup`. Public GitHub Actions artifacts remain excluded for model weights, checkpoints, optimizer state, and journals.
 3. **Three workload qualification runs:** Once authorized, execute 3 isolated-lineage repetitions of `task006-objective-a-v4-run.json` on GitHub Actions CPU (`train-cpu.yml`), recording actual work, wall-clock runtime, peak memory (`VmHWM`), checkpoint size, and recovery behavior without retuning thresholds.
 
 ## Actual status
 
-- Native non-training preflight: passed at source `03ad05bd036c56bf0ab47ef8c725fa0813f1715d`; raw canonical config SHA-256 `7e0f09f1a56c541ff10a851d3e624ed8d17e6aa14d0d35e70d61704c9b3b9e52`; native run-config SHA-256 `0a7cf41c9246abd218a7fc7610686d5ff9dd287f46966d11cc707f664eb6c6a4`; program admission reported `8,641,956,956` required recovery work and `9,540,236,560` maximum admitted work against the 10B ceiling. The preflight used an ephemeral equivalent config with absolute data paths; the hosted workflow must verify the tracked raw digest and repository-relative paths.
+- Native non-training preflight: passed at source `cfd33e14f1d3816cc8f931a3f611e89706e66dce`; raw canonical config SHA-256 `d046a1e4e7e5b1d400e8778ba0fd90183e4b8334e030161e06974a07295c5314`; native run-config SHA-256 `dc1e32d25d42741c437be4c079075c92f8d335402fc3e69b1079e78016c0c4bf`; program admission reported `8,641,956,956` required recovery work and `9,540,236,560` maximum admitted work against the 10B ceiling. The preflight used an ephemeral equivalent config with absolute data paths; the hosted workflow must verify the tracked raw digest and repository-relative paths.
 - Hosted validation-only workflow preflight: unavailable until the candidate workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
-- Resource admission implementation: local synthetic journal and work-envelope tests pass; two process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. Independent review and exact-head hosted Foundation CI for these new changes remain pending.
+- Resource admission implementation: local synthetic journal and work-envelope tests pass; two Objective A process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. The separate TASK 006-K recovery control uses an explicit four-process test cap; default and Objective A remain two. Independent review and exact-head hosted Foundation CI for these new changes remain pending.
 - Private checkpoint persistence and restore: not authorized; procedure prepared.
 - Trained model, learning result, and trained-weight inference: none.
 - First-training dispatch and public release: not authorized; not run.
