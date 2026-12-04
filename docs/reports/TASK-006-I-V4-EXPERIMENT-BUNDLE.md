@@ -204,7 +204,7 @@ mutable `main` revision after a squash merge without verifying these bindings.
 - Hosted validation-only workflow preflight: unavailable until the candidate workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
-- Resource admission implementation: local synthetic journal and work-envelope tests pass; two Objective A process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. The separate TASK 006-K recovery control uses an explicit four-process test cap; default and Objective A remain two. Independent review and exact-head hosted Foundation CI for these new changes remain pending.
+- Resource admission implementation: local synthetic journal and work-envelope tests pass; two Objective A process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. The separate TASK 006-K recovery control uses an explicit four-process test cap; default and Objective A remain two. The 43ae09e exact-head Foundation CI run completed all debug/release tests with 220 checks each, then failed because its final total assertion still expected 216. The assertion is corrected to 220; exact-head rerun and independent review remain pending.
 - Private checkpoint persistence and restore: not authorized; procedure prepared.
 - Trained model, learning result, and trained-weight inference: none.
 - First-training dispatch and public release: not authorized; not run.

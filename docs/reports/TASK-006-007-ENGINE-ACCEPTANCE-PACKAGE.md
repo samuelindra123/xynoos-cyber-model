@@ -5,10 +5,11 @@
 This package consolidates the native training engine, checkpoint work, Objective A v4 pilot preparation, and TASK 007 inference candidate for review against main.
 
 - Accepted baseline: 32eca2b900c4f7a88294f7a24a5dfae0604ae798.
+- Current candidate head and exact-head Foundation CI are tracked by PR #36.
 - Integrated implementation parent: cbb06203bc48f8c5ee383c37a4696390b295d0e4.
 - Candidate branch: integration/task-006-007-acceptance-candidate.
 - Consolidation PR: draft [#36 — TASK 006–007 consolidated engine acceptance candidate](https://github.com/samuelindra123/xynoos-cyber-model/pull/36), targeting main.
-- The consolidated candidate preserves its traceable implementation ancestry from the accepted baseline. This revision adds bounded process-attempt and program-work admission, a provisional-policy approval gate in the training workflow, and the corresponding immutable Objective A v4 resource bundle. It does not modify `main`; owner acceptance and merge authorization remain pending.
+- The consolidated candidate preserves its traceable implementation ancestry from the accepted baseline. It includes bounded process-attempt and program-work admission, a provisional-policy approval gate, the immutable Objective A v4 bundle, RUN1 v3 process-cap binding, and local private-store transfer controls. It does not modify `main`; owner acceptance and merge authorization remain pending.
 
 The implementation inventory includes TASK 006-A architecture (#18), B native engine (#19), C independent verification (#20), R runtime remediation (#21), replacement C3 review (#23), D1 evaluation (#24), D2 checkpoint persistence (#25), D3 compute readiness (#26), E readiness (#27), Objective A corpus work (#28), F integration (#29), H initial checkpoint (#30), H2 checkpoint verification (#31), H3 runtime-journal remediation (#32), TASK 007 inference (#33), Objective A v4 protocol (#34), and I3 local transfer-integrity controls (#35). These draft PRs are incorporated through the candidate's traceable ancestry; they are not being blindly merged into main.
 
