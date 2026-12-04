@@ -23,10 +23,10 @@ bytes on the default branch before any optimizer update is permitted.
 |---|---|
 | Experiment ID | xynoos-cyber-0.1-objective-a-v4-first-001 |
 | Model ID | xynoos-cyber-0.1 |
-| Candidate source revision | ca74ea58b43de9efddcc389983fb48c372038f75 |
+| Candidate source revision | 03ad05bd036c56bf0ab47ef8c725fa0813f1715d |
 | Configuration path | task006-objective-a-v4-run.json |
-| Configuration file SHA-256 | a3a2160bba176670515e59ba8064d2e6c6c53fc371e0808d5f32d226b159e829 |
-| Native run-configuration SHA-256 | 079634daa76a28fd208ba49b4c48e6d0ffc8b622b916cebc25105da70b3168e2 |
+| Configuration file SHA-256 | 7e0f09f1a56c541ff10a851d3e624ed8d17e6aa14d0d35e70d61704c9b3b9e52 |
+| Native run-configuration SHA-256 | 0a7cf41c9246abd218a7fc7610686d5ff9dd287f46966d11cc707f664eb6c6a4 |
 | Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
 | Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
 | Task-index SHA-256, supplied separately at dispatch | 5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e |
@@ -196,7 +196,7 @@ revision.
 
 ## Actual status
 
-- Native non-training preflight: passed at source `ca74ea58b43de9efddcc389983fb48c372038f75`; raw canonical config SHA-256 `a3a2160bba176670515e59ba8064d2e6c6c53fc371e0808d5f32d226b159e829`; native run-config SHA-256 `079634daa76a28fd208ba49b4c48e6d0ffc8b622b916cebc25105da70b3168e2`; program admission reported `8,641,956,956` required recovery work and `9,540,236,560` maximum admitted work against the 10B ceiling. The preflight used an ephemeral equivalent config with absolute data paths; the hosted workflow must verify the tracked raw digest and repository-relative paths.
+- Native non-training preflight: passed at source `03ad05bd036c56bf0ab47ef8c725fa0813f1715d`; raw canonical config SHA-256 `7e0f09f1a56c541ff10a851d3e624ed8d17e6aa14d0d35e70d61704c9b3b9e52`; native run-config SHA-256 `0a7cf41c9246abd218a7fc7610686d5ff9dd287f46966d11cc707f664eb6c6a4`; program admission reported `8,641,956,956` required recovery work and `9,540,236,560` maximum admitted work against the 10B ceiling. The preflight used an ephemeral equivalent config with absolute data paths; the hosted workflow must verify the tracked raw digest and repository-relative paths.
 - Hosted validation-only workflow preflight: unavailable until the candidate workflow is accepted into the default branch.
 - Objective A v4 optimizer updates: none.
 - Three provider workload runs: not authorized; not run.
