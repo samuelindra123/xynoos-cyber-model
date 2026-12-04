@@ -1,0 +1,1 @@
+parity2 n=8 case &=even

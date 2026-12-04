@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'research/**', 'audit/**']
   workflow_dispatch:
 
 env:
@@ -40,13 +40,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          required=(README.md LICENSE CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md CHANGELOG.md .editorconfig .gitignore docs/ARCHITECTURE.md docs/ROADMAP.md docs/RESEARCH.md docs/DEVELOPMENT.md docs/COMPUTE_POLICY.md docs/DATASET_POLICY.md docs/EVALUATION.md research/README.md models/README.md datasets/README.md benchmarks/README.md experiments/README.md)
+          required=(
+            README.md LICENSE CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md CHANGELOG.md .editorconfig .gitignore
+            docs/ARCHITECTURE.md docs/ROADMAP.md docs/RESEARCH.md docs/DEVELOPMENT.md docs/COMPUTE_POLICY.md docs/DATASET_POLICY.md docs/EVALUATION.md
+            docs/design/TASK-006-R-NATIVE-RUNTIME.md
+            docs/reports/TASK-006-D1-SCIENTIFIC-EVALUATION.md docs/reports/TASK-006-D1-TEST-EVIDENCE.md docs/reports/TASK-006-D1-SPLIT-LEAKAGE-AUDIT.md
+            docs/reports/TASK-006-D1-OBJECTIVE-A-V2-DATASET.md docs/reports/TASK-006-D1-OBJECTIVE-A-V3-DATASET.md docs/reports/TASK-006-D1-OBJECTIVE-A-V4-DATASET.md
+            docs/reports/TASK-006-D2-CHECKPOINT-PERSISTENCE.md docs/reports/TASK-006-D2-TEST-EVIDENCE.md docs/reports/TASK-006-D3-COMPUTE-READINESS.md docs/reports/TASK-006-E-FIRST-TRAINING-READINESS.md
+            docs/reports/TASK-006-F-BASELINE-AND-INTEGRATION-AUDIT.md docs/reports/TASK-006-F-RUNTIME-VERIFICATION.md docs/reports/TASK-006-F-NUMERICAL-VERIFICATION.md docs/reports/TASK-006-F-SCIENTIFIC-EVALUATION-AUDIT.md
+            docs/reports/TASK-006-F-CHECKPOINT-RECOVERY-VERIFICATION.md docs/reports/TASK-006-F-COMPUTE-FEASIBILITY.md docs/reports/TASK-006-F-INTEGRATION-TRACEABILITY.md docs/reports/TASK-006-F-FIRST-TRAINING-READINESS.md
+            docs/reports/TASK-007-NATIVE-INFERENCE-QUALIFICATION.md docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md
+            docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+            research/README.md models/README.md datasets/README.md benchmarks/README.md experiments/README.md
+            datasets/task006-objective-a-v2/manifest.json datasets/task006-objective-a-v2/sources.jsonl datasets/task006-objective-a-v2/documents.jsonl datasets/task006-objective-a-v2/tokenizer-fit.jsonl datasets/task006-objective-a-v2/tokenizer.tsv datasets/task006-objective-a-v2/task-index.json
+            datasets/task006-objective-a-v3/manifest.json datasets/task006-objective-a-v3/sources.jsonl datasets/task006-objective-a-v3/documents.jsonl datasets/task006-objective-a-v3/tokenizer-fit.jsonl datasets/task006-objective-a-v3/tokenizer.tsv datasets/task006-objective-a-v3/task-index.json
+            datasets/task006-objective-a-v4/manifest.json datasets/task006-objective-a-v4/sources.jsonl datasets/task006-objective-a-v4/documents.jsonl datasets/task006-objective-a-v4/tokenizer-fit.jsonl datasets/task006-objective-a-v4/tokenizer.tsv datasets/task006-objective-a-v4/task-index.json
+            task006-objective-a-v4-run.json
+            docs/reports/TASK-006-K-FINALIZATION-RECOVERY.md docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md docs/reports/TASK-006-I-V4-EXPERIMENT-PROTOCOL.md docs/reports/TASK-006-007-ENGINE-ACCEPTANCE-PACKAGE.md docs/reports/RELEASE-0.1-PREPARATION.md models/xynoos-cyber-0.1/MODEL_CARD.md
+            tools/task006_objective_a_v2.py tools/task006_objective_a_v2_audit.py tools/fixtures/task006-objective-a-v2-audit.json
+            tools/task006_objective_a_v3.py tools/task006_objective_a_v3_audit.py tools/fixtures/task006-objective-a-v3-audit.json
+            tools/task006_objective_a_v4.py tools/task006_objective_a_v4_audit.py tools/fixtures/task006-objective-a-v4-audit.json
+            tools/checkpoint_transfer_manifest.py tools/tests/test_checkpoint_transfer_manifest.py
+            tools/checkpoint_transfer_store.py tools/tests/test_checkpoint_transfer_store.py
+            tools/training_workflow_identity.py tools/tests/test_training_workflow_identity.py
+            tools/validate_training_admission.py tools/tests/test_training_admission.py
+            crates/xynoos-data/tests/task006_objective_a_v2.rs crates/xynoos-data/tests/task006_objective_a_v3.rs
+            crates/xynoos-data/tests/task006_objective_a_v4.rs
+          )
           for file in "${required[@]}"; do
             test -s "$file" || { echo "Missing or empty required file: $file"; exit 1; }
           done
           test -s docs/reports/TASK-003-B-IMPLEMENTATION-REPORT.md
           test -s docs/reports/TASK-004-B-IMPLEMENTATION-REPORT.md
           test -s .github/workflows/ci.yml
+          test -s .github/workflows/train-cpu.yml
           test -s .github/ISSUE_TEMPLATE/bug_report.yml
           test -s .github/ISSUE_TEMPLATE/feature_request.yml
           test -s .github/ISSUE_TEMPLATE/research_proposal.yml
@@ -95,6 +122,9 @@ jobs:
       - name: Validate tracked privacy and artifact policy
         run: python3 tools/check_repository.py
 
+      - name: Verify checkpoint transfer and private-store controls with synthetic data
+        run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
+
       - name: Install and verify pinned Rust toolchain
         run: |
           rustup install --no-self-update
@@ -125,6 +155,36 @@ jobs:
 
       - name: Regenerate and verify independent gradient and learning fixtures
         run: python3 tools/gradient_oracle.py --check
+
+      - name: Verify independent AdamW numerical oracle
+        run: python3 tools/adamw_reference.py --check
+
+      - name: Run auditor-authored native AdamW and weighted-gradient controls
+        run: cargo test -p xynoos-autograd --test task006c_independent --locked --offline -- --show-output
+
+      - name: Verify frozen Objective A learning fixture
+        run: python3 tools/task006_objective_a.py --check
+
+      - name: Verify independent multi-batch evaluation fixture
+        run: python3 tools/task006_evaluation_oracle.py --check
+
+      - name: Verify Objective A split and tokenizer leakage audit
+        run: python3 tools/task006_evaluation_audit.py --check
+
+      - name: Verify Objective A v2 corpus and independent audit
+        run: |
+          python3 tools/task006_objective_a_v2.py --check
+          python3 tools/task006_objective_a_v2_audit.py --check
+
+      - name: Verify Objective A v3 corpus and independent audit
+        run: |
+          python3 tools/task006_objective_a_v3.py --check
+          python3 tools/task006_objective_a_v3_audit.py --check
+
+      - name: Verify Objective A v4 corpus and independent audit
+        run: |
+          python3 tools/task006_objective_a_v4.py --check
+          python3 tools/task006_objective_a_v4_audit.py --check
 
       - name: Regenerate and verify independent tokenizer and dataset fixtures
         run: python3 tools/tokenizer_data_oracle.py --check
@@ -180,8 +240,8 @@ jobs:
         run: |
           for profile in debug release; do
             total=$(awk '/^test result: ok[.] / { count += $4 } END { print count }' "$RUNNER_TEMP/$profile-tests.txt")
-            test "$total" -eq 110
-            printf '%s matches 109 preserved checks and one auditor-authored control\n' "$profile"
+            test "$total" -eq 220
+            printf '%s matches the 205 accepted checks plus five Objective A v4 dataset/scorer/NLL controls, one output lock-release regression, one checkpoint tail-mismatch regression, one validation runtime-deadline regression, one finalization runtime-limit regression, two final-validation recovery controls, and four resource-admission controls\n' "$profile"
           done
 
       - name: Measure isolated Transformer reference passes

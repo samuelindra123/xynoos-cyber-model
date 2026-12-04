@@ -1,0 +1,121 @@
+{
+  "accepted_source_sha": null,
+  "admission_status": "blocked",
+  "budget": {
+    "first_training": {
+      "max_cumulative_runtime_seconds": 180,
+      "max_lineage_work_units": 8000000000,
+      "max_process_attempts": 2,
+      "max_program_work_units": 10000000000,
+      "max_runtime_per_process_seconds": 90,
+      "max_successful_updates": 14,
+      "max_update_attempts": 15,
+      "supervised_targets": 95
+    },
+    "qualification": {
+      "max_aggregate_cumulative_runtime_seconds": 540,
+      "max_aggregate_program_work_units": 30000000000,
+      "max_manifest_bytes_per_run": 33554432,
+      "run_count": 3
+    }
+  },
+  "conditions": {
+    "accepted_source_sha_confirmed": {
+      "evidence": "Owner acceptance of source cfd33e14f1d3816cc8f931a3f611e89706e66dce is not recorded.",
+      "passed": false
+    },
+    "aggregate_experiment_budget_approved": {
+      "evidence": "Aggregate qualification cap is 30000000000 work units and 540 seconds; owner approval is not recorded.",
+      "passed": false
+    },
+    "dataset_tokenizer_verified": {
+      "evidence": "Native preflight and frozen manifest, task-index, tokenizer, and fit-record hashes are recorded in TASK-006-I-V4-EXPERIMENT-BUNDLE.md.",
+      "passed": true
+    },
+    "engine_accepted_by_owner": {
+      "evidence": "PR #36 remains a draft; engine acceptance is not recorded.",
+      "passed": false
+    },
+    "exact_head_foundation_ci_passed": {
+      "evidence": "Foundation CI run 47402400991 passed at exact candidate head 9bd09ffeced3bee3eeddf5e0f4efcf7c195771e1; the current durable-state refresh requires its own exact-head rerun.",
+      "passed": true
+    },
+    "external_recovery_exercise_passed": {
+      "evidence": "No private destination is approved; no external checkpoint transfer or recovery exercise occurred.",
+      "passed": false
+    },
+    "first_training_dispatch_authorized": {
+      "evidence": "Run-specific first-training authorization is not recorded.",
+      "passed": false
+    },
+    "immutable_configuration_verified": {
+      "evidence": "Native non-training preflight passed at source cfd33e14f1d3816cc8f931a3f611e89706e66dce; tracked raw and native typed configuration identities are pinned.",
+      "passed": true
+    },
+    "independent_review_completed": {
+      "evidence": "Independent review of the new resource-admission and checkpoint-transfer changes is not available for this candidate head.",
+      "passed": false
+    },
+    "private_checkpoint_destination_approved": {
+      "evidence": "No private off-host destination, credential scope, or retention policy has been approved.",
+      "passed": false
+    },
+    "resource_policy_approved": {
+      "evidence": "The 8B lineage, 10B program, and 180/90-second runtime envelope remains provisional.",
+      "passed": false
+    },
+    "scientific_protocol_accepted": {
+      "evidence": "Owner acceptance of the frozen Objective A v4 synthetic objective and metric is not recorded.",
+      "passed": false
+    },
+    "synthetic_recovery_exercise_authorized": {
+      "evidence": "Owner authorization for a synthetic private-store transfer and recovery exercise is not recorded.",
+      "passed": false
+    },
+    "three_workload_qualifications_authorized": {
+      "evidence": "Owner authorization for exactly three isolated qualification runs is not recorded.",
+      "passed": false
+    },
+    "three_workload_qualifications_passed": {
+      "evidence": "Three exact-provider workload qualification runs include optimizer updates and have not been authorized or run.",
+      "passed": false
+    }
+  },
+  "experiment": {
+    "config_path": "task006-objective-a-v4-run.json",
+    "config_raw_sha256": "d046a1e4e7e5b1d400e8778ba0fd90183e4b8334e030161e06974a07295c5314",
+    "config_typed_sha256": "dc1e32d25d42741c437be4c079075c92f8d335402fc3e69b1079e78016c0c4bf",
+    "dataset_id": "c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523",
+    "dataset_manifest_sha256": "83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1",
+    "experiment_id": "xynoos-cyber-0.1-objective-a-v4-first-001",
+    "model_id": "xynoos-cyber-0.1",
+    "source_revision": "cfd33e14f1d3816cc8f931a3f611e89706e66dce",
+    "task_index_sha256": "5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e",
+    "tokenizer_fit_record_sha256": "c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f",
+    "tokenizer_sha256": "b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73"
+  },
+  "observed": {
+    "first_training_dispatches": 0,
+    "objective_a_optimizer_updates": 0,
+    "private_external_transfer_events": 0,
+    "qualification_runs_completed": 0,
+    "trained_checkpoints": 0
+  },
+  "private_storage": {
+    "backup_rule": null,
+    "cleanup_owner": null,
+    "credential_scope": null,
+    "destination_id": null,
+    "permitted_readers": [],
+    "posix_features": {
+      "atomic_same_filesystem_directory_rename": false,
+      "directory_fsync": false,
+      "file_fsync": false,
+      "flock": false
+    },
+    "provider": null,
+    "retention_days": null,
+    "revocation_procedure": null
+  },
+  "schema_version": 1
+}

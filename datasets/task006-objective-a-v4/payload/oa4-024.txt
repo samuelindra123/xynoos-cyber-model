@@ -1,0 +1,1 @@
+parity2[98] case k=even

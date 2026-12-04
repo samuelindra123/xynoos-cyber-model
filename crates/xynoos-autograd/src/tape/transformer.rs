@@ -45,7 +45,7 @@ impl CandidateReferenceExperimentPolicy {
             .chain([&[D][..]])
     }
 
-    fn validate_inventory(parameters: &ParameterSet) -> Result<(), Error> {
+    pub(crate) fn validate_inventory(parameters: &ParameterSet) -> Result<(), Error> {
         if !parameters.has_candidate_inventory() || parameters.len() != 74 {
             return Err(Error::InvalidCandidateInventory);
         }
@@ -65,6 +65,49 @@ pub struct ReferenceTransformerEvaluation<'p> {
     logits: ValueId,
     loss: ValueId,
     candidate: bool,
+}
+
+/// Closed reference forward graph that exposes logits and metrics but no loss
+/// root, target buffers, or reverse-mode operation.
+#[derive(Debug)]
+pub struct ReferenceTransformerForward<'p> {
+    tape: Tape<'p>,
+    logits: ValueId,
+}
+
+impl<'p> ReferenceTransformerForward<'p> {
+    pub fn record(
+        parameters: &'p ParameterSet,
+        shape: [usize; 2],
+        input: &[u32],
+        vocabulary: usize,
+        heads: usize,
+        layers: usize,
+    ) -> Result<Self, Error> {
+        let expected_entries = add(mul(layers, 9)?, 2)?;
+        if layers == 0 || parameters.len() != expected_entries {
+            return Err(Error::InvalidReferenceShape);
+        }
+        let mut tape = Tape::for_reference_logits(parameters, shape, input, vocabulary, heads)?;
+        let embedding = tape.parameter(parameters.id_at(0)?)?;
+        let mut x = tape.embedding(embedding)?;
+        for layer in 0..layers {
+            let start = add(mul(layer, 9)?, 1)?;
+            x = block(&mut tape, x, start)?;
+        }
+        let gain = tape.parameter(parameters.id_at(expected_entries - 1)?)?;
+        let h = tape.rms_norm(x, gain)?;
+        let logits = tape.project(h, embedding, true)?;
+        Ok(Self { tape, logits })
+    }
+
+    pub fn logits(&self) -> &Tensor {
+        self.tape.value(self.logits).expect("recorded logits")
+    }
+
+    pub fn metrics(&self) -> Result<TapeMetrics, Error> {
+        self.tape.metrics()
+    }
 }
 
 impl<'p> ReferenceTransformerEvaluation<'p> {

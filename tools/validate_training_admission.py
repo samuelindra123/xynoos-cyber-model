@@ -1,0 +1,378 @@
+"""Verify the frozen Objective A v4 identities and compute admission status."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+try:
+    from tools.checkpoint_transfer_manifest import MAX_TOTAL_BYTES
+except ModuleNotFoundError:  # Direct execution places tools/ rather than the repository root on sys.path.
+    from checkpoint_transfer_manifest import MAX_TOTAL_BYTES
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_RECORD = REPOSITORY_ROOT / "docs/reports/TASK-006-U-TRAINING-ADMISSION.json"
+HEX_40 = re.compile(r"[0-9a-f]{40}\Z")
+HEX_64 = re.compile(r"[0-9a-f]{64}\Z")
+REQUIRED_CONDITIONS = frozenset(
+    {
+        "accepted_source_sha_confirmed",
+        "aggregate_experiment_budget_approved",
+        "dataset_tokenizer_verified",
+        "engine_accepted_by_owner",
+        "exact_head_foundation_ci_passed",
+        "external_recovery_exercise_passed",
+        "first_training_dispatch_authorized",
+        "immutable_configuration_verified",
+        "independent_review_completed",
+        "private_checkpoint_destination_approved",
+        "resource_policy_approved",
+        "scientific_protocol_accepted",
+        "synthetic_recovery_exercise_authorized",
+        "three_workload_qualifications_authorized",
+        "three_workload_qualifications_passed",
+    }
+)
+
+
+class AdmissionRecordError(ValueError):
+    """The admission record or its bound repository identity is invalid."""
+
+
+def _read_json(path, limit):
+    path = Path(path)
+    try:
+        info = path.lstat()
+    except OSError as error:
+        raise AdmissionRecordError(f"required file is unavailable: {path.name}") from error
+    if path.is_symlink() or not path.is_file() or info.st_size > limit:
+        raise AdmissionRecordError(f"required file is unsafe or oversized: {path.name}")
+    try:
+        raw = path.read_bytes()
+        value = json.loads(raw)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdmissionRecordError(f"required JSON file is invalid: {path.name}") from error
+    return raw, value
+
+
+def _repository_file(relative_path, *, base=REPOSITORY_ROOT, limit=MAX_TOTAL_BYTES):
+    if not isinstance(relative_path, str):
+        raise AdmissionRecordError("repository file path must be a string")
+    relative = Path(relative_path)
+    if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+        raise AdmissionRecordError("repository file path must be relative without parent traversal")
+    current = Path(base)
+    for component in relative.parts:
+        if component in {"", "."}:
+            continue
+        current = current / component
+        if current.is_symlink():
+            raise AdmissionRecordError("repository identity path may not contain symlinks")
+    try:
+        resolved = current.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AdmissionRecordError("repository identity file is unavailable") from error
+    if resolved == Path(base).resolve(strict=True) or Path(base).resolve(strict=True) not in resolved.parents:
+        raise AdmissionRecordError("repository identity path escapes the repository")
+    try:
+        info = resolved.stat()
+    except OSError as error:
+        raise AdmissionRecordError("repository identity file is unavailable") from error
+    if not resolved.is_file() or info.st_size > limit:
+        raise AdmissionRecordError("repository identity file is not a bounded regular file")
+    return resolved.read_bytes()
+
+
+def _sha256(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _repository_directory(relative_path, *, base=REPOSITORY_ROOT):
+    if not isinstance(relative_path, str):
+        raise AdmissionRecordError("repository directory path must be a string")
+    relative = Path(relative_path)
+    if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+        raise AdmissionRecordError("repository directory path must be relative without parent traversal")
+    base_path = Path(base).resolve(strict=True)
+    current = base_path
+    for component in relative.parts:
+        if component in {"", "."}:
+            continue
+        current = current / component
+        if current.is_symlink():
+            raise AdmissionRecordError("repository identity path may not contain symlinks")
+    try:
+        resolved = current.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AdmissionRecordError("repository identity directory is unavailable") from error
+    if resolved == base_path or base_path not in resolved.parents or not resolved.is_dir():
+        raise AdmissionRecordError("repository identity path is not a contained directory")
+    return resolved
+
+
+def _expect(condition, message):
+    if not condition:
+        raise AdmissionRecordError(message)
+
+
+def verify_record(record_path):
+    _, record = _read_json(record_path, 1024 * 1024)
+    _expect(isinstance(record, dict) and record.get("schema_version") == 1, "unsupported admission schema")
+    _expect(
+        set(record)
+        == {
+            "accepted_source_sha",
+            "admission_status",
+            "budget",
+            "conditions",
+            "experiment",
+            "observed",
+            "private_storage",
+            "schema_version",
+        },
+        "admission fields differ from schema",
+    )
+
+    experiment = record["experiment"]
+    _expect(
+        isinstance(experiment, dict)
+        and set(experiment)
+        == {
+            "config_path",
+            "config_raw_sha256",
+            "config_typed_sha256",
+            "dataset_id",
+            "dataset_manifest_sha256",
+            "experiment_id",
+            "model_id",
+            "source_revision",
+            "task_index_sha256",
+            "tokenizer_fit_record_sha256",
+            "tokenizer_sha256",
+        },
+        "experiment identity fields differ from schema",
+    )
+    _expect(HEX_40.fullmatch(experiment["source_revision"] or "") is not None, "source revision is malformed")
+    for field in (
+        "config_raw_sha256",
+        "config_typed_sha256",
+        "dataset_id",
+        "dataset_manifest_sha256",
+        "task_index_sha256",
+        "tokenizer_fit_record_sha256",
+        "tokenizer_sha256",
+    ):
+        _expect(HEX_64.fullmatch(experiment[field] or "") is not None, f"{field} is malformed")
+
+    config_raw = _repository_file(experiment["config_path"], limit=16 * 1024)
+    _expect(_sha256(config_raw) == experiment["config_raw_sha256"], "tracked configuration SHA-256 differs from admission record")
+    try:
+        config = json.loads(config_raw)
+    except json.JSONDecodeError as error:
+        raise AdmissionRecordError("tracked configuration JSON is invalid") from error
+    canonical_config = (json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+    _expect(config_raw == canonical_config, "tracked configuration is not canonical compact JSON")
+    _expect(config.get("experiment_id") == experiment["experiment_id"], "configuration experiment ID differs")
+    _expect(experiment["model_id"] == "xynoos-cyber-0.1", "model identity differs from the accepted candidate")
+    _expect(config.get("repository_id") == "samuelindra123/xynoos-cyber-model", "configuration repository identity differs")
+    _expect(config.get("source_revision") == experiment["source_revision"], "configuration source revision differs")
+    _expect(config.get("dataset_id") == experiment["dataset_id"], "configuration dataset ID differs")
+    _expect(config.get("dataset_manifest_sha256") == experiment["dataset_manifest_sha256"], "configuration manifest identity differs")
+    _expect(config.get("tokenizer_sha256") == experiment["tokenizer_sha256"], "configuration tokenizer identity differs")
+
+    dataset_root = _repository_directory(config.get("dataset_root"))
+    manifest_raw = _repository_file("manifest.json", base=dataset_root, limit=64 * 1024)
+    task_index_raw = _repository_file("task-index.json", base=dataset_root, limit=64 * 1024)
+    _expect(_sha256(manifest_raw) == experiment["dataset_manifest_sha256"], "dataset manifest SHA-256 differs")
+    _expect(_sha256(task_index_raw) == experiment["task_index_sha256"], "task-index SHA-256 differs")
+    try:
+        task_index = json.loads(task_index_raw)
+    except json.JSONDecodeError as error:
+        raise AdmissionRecordError("task-index JSON is invalid") from error
+    _expect(task_index.get("dataset_id") == experiment["dataset_id"], "task-index dataset ID differs")
+    _expect(task_index.get("dataset_manifest_sha256") == experiment["dataset_manifest_sha256"], "task-index manifest identity differs")
+    _expect(task_index.get("tokenizer_artifact_sha256") == experiment["tokenizer_sha256"], "task-index tokenizer identity differs")
+
+    for field, identity_field in (
+        ("tokenizer_artifact", "tokenizer_sha256"),
+        ("tokenizer_fit_record", "tokenizer_fit_record_sha256"),
+    ):
+        raw = _repository_file(config.get(field), limit=1024 * 1024)
+        _expect(_sha256(raw) == experiment[identity_field], f"{field} SHA-256 differs")
+
+    budget = record["budget"]
+    _expect(set(budget) == {"first_training", "qualification"}, "budget fields differ from schema")
+    limits = config["limits"]
+    schedule = config["schedule"]
+    program = config["program_work"]
+    first = budget["first_training"]
+    _expect(
+        first
+        == {
+            "max_cumulative_runtime_seconds": limits["max_runtime_seconds"],
+            "max_lineage_work_units": limits["cumulative_work"],
+            "max_process_attempts": limits["max_process_attempts"],
+            "max_program_work_units": program["ceiling"],
+            "max_runtime_per_process_seconds": limits["max_attempt_runtime_seconds"],
+            "max_successful_updates": schedule["total_updates"],
+            "max_update_attempts": limits["max_updates"],
+            "supervised_targets": 95,
+        },
+        "first-training budget differs from the frozen config",
+    )
+    qualification = budget["qualification"]
+    run_count = qualification.get("run_count") if isinstance(qualification, dict) else None
+    _expect(
+        qualification
+        == {
+            "max_aggregate_cumulative_runtime_seconds": run_count * first["max_cumulative_runtime_seconds"] if isinstance(run_count, int) else None,
+            "max_aggregate_program_work_units": run_count * first["max_program_work_units"] if isinstance(run_count, int) else None,
+            "max_manifest_bytes_per_run": MAX_TOTAL_BYTES,
+            "run_count": 3,
+        },
+        "qualification budget differs from three frozen runs",
+    )
+
+    conditions = record["conditions"]
+    _expect(isinstance(conditions, dict) and set(conditions) == REQUIRED_CONDITIONS, "admission conditions are missing or unexpected")
+    blocking = []
+    for name, value in conditions.items():
+        _expect(isinstance(value, dict) and set(value) == {"evidence", "passed"}, f"condition {name} has invalid fields")
+        _expect(isinstance(value["passed"], bool), f"condition {name} must have a boolean result")
+        _expect(isinstance(value["evidence"], str) and bool(value["evidence"].strip()), f"condition {name} requires evidence or a pending reason")
+        if not value["passed"]:
+            blocking.append(name)
+
+    observed = record["observed"]
+    _expect(
+        isinstance(observed, dict)
+        and set(observed)
+        == {
+            "first_training_dispatches",
+            "objective_a_optimizer_updates",
+            "private_external_transfer_events",
+            "qualification_runs_completed",
+            "trained_checkpoints",
+        },
+        "observed-result fields differ from schema",
+    )
+    for name, value in observed.items():
+        _expect(isinstance(value, int) and not isinstance(value, bool) and value >= 0, f"observed {name} must be a nonnegative integer")
+    _expect(observed["qualification_runs_completed"] <= qualification["run_count"], "qualification run count exceeds its authorization")
+    if observed["private_external_transfer_events"] > 0:
+        _expect(conditions["private_checkpoint_destination_approved"]["passed"], "external transfer requires an approved private destination")
+        _expect(conditions["synthetic_recovery_exercise_authorized"]["passed"], "external transfer requires synthetic exercise authorization")
+    if conditions["synthetic_recovery_exercise_authorized"]["passed"]:
+        _expect(conditions["private_checkpoint_destination_approved"]["passed"], "synthetic recovery authorization requires an approved private destination")
+    if conditions["three_workload_qualifications_authorized"]["passed"]:
+        qualification_prerequisites = REQUIRED_CONDITIONS - {
+            "three_workload_qualifications_authorized",
+            "three_workload_qualifications_passed",
+            "first_training_dispatch_authorized",
+        }
+        _expect(
+            all(conditions[name]["passed"] for name in qualification_prerequisites),
+            "qualification authorization requires accepted engine, protocol, resource policy, and private recovery gates",
+        )
+    if observed["qualification_runs_completed"] > 0:
+        _expect(conditions["three_workload_qualifications_authorized"]["passed"], "qualification runs require explicit authorization")
+    if conditions["three_workload_qualifications_passed"]["passed"]:
+        _expect(observed["qualification_runs_completed"] == qualification["run_count"], "all three qualification results are required")
+        _expect(conditions["three_workload_qualifications_authorized"]["passed"], "qualification results require explicit run authorization")
+        _expect(conditions["external_recovery_exercise_passed"]["passed"], "qualifications require tested external checkpoint recovery")
+    _expect(observed["first_training_dispatches"] == 0 or conditions["first_training_dispatch_authorized"]["passed"], "training dispatch is recorded without dispatch authorization")
+
+    storage = record["private_storage"]
+    _expect(
+        isinstance(storage, dict)
+        and set(storage)
+        == {
+            "backup_rule",
+            "cleanup_owner",
+            "credential_scope",
+            "destination_id",
+            "permitted_readers",
+            "posix_features",
+            "provider",
+            "retention_days",
+            "revocation_procedure",
+        },
+        "private-storage fields differ from schema",
+    )
+    feature_names = {
+        "atomic_same_filesystem_directory_rename",
+        "directory_fsync",
+        "file_fsync",
+        "flock",
+    }
+    features = storage["posix_features"]
+    _expect(isinstance(features, dict) and set(features) == feature_names, "private-storage POSIX capabilities differ from schema")
+    _expect(all(isinstance(value, bool) for value in features.values()), "private-storage capabilities must be booleans")
+    if conditions["private_checkpoint_destination_approved"]["passed"]:
+        _expect(
+            all(
+                isinstance(storage[name], str) and bool(storage[name].strip())
+                for name in ("backup_rule", "cleanup_owner", "credential_scope", "destination_id", "provider", "revocation_procedure")
+            ),
+            "approved private storage requires exact destination and lifecycle details",
+        )
+        _expect(
+            isinstance(storage["permitted_readers"], list)
+            and bool(storage["permitted_readers"])
+            and all(isinstance(reader, str) and reader.strip() for reader in storage["permitted_readers"]),
+            "approved private storage requires an explicit reader list",
+        )
+        _expect(isinstance(storage["retention_days"], int) and not isinstance(storage["retention_days"], bool) and storage["retention_days"] > 0, "approved private storage requires a positive retention period")
+        _expect(all(features.values()), "approved private storage must support all required POSIX operations")
+    else:
+        _expect(
+            all(storage[name] is None for name in ("backup_rule", "cleanup_owner", "credential_scope", "destination_id", "provider", "retention_days", "revocation_procedure"))
+            and storage["permitted_readers"] == []
+            and not any(features.values()),
+            "unapproved private storage must not contain a configured destination",
+        )
+    if conditions["external_recovery_exercise_passed"]["passed"]:
+        _expect(conditions["private_checkpoint_destination_approved"]["passed"], "external recovery requires an approved private destination")
+        _expect(conditions["synthetic_recovery_exercise_authorized"]["passed"], "external recovery requires synthetic exercise authorization")
+        _expect(observed["private_external_transfer_events"] > 0, "external recovery requires a completed transfer event")
+    if observed["objective_a_optimizer_updates"] > 0 or observed["trained_checkpoints"] > 0:
+        _expect(conditions["first_training_dispatch_authorized"]["passed"], "training artifacts require first-training dispatch authorization")
+
+    if conditions["accepted_source_sha_confirmed"]["passed"]:
+        _expect(record.get("accepted_source_sha") == experiment["source_revision"], "accepted source SHA does not match the frozen run")
+    else:
+        _expect(record.get("accepted_source_sha") is None, "unaccepted source SHA must be null")
+    if conditions["engine_accepted_by_owner"]["passed"]:
+        _expect(conditions["accepted_source_sha_confirmed"]["passed"], "engine acceptance requires an accepted source SHA")
+    if conditions["first_training_dispatch_authorized"]["passed"]:
+        prerequisites = REQUIRED_CONDITIONS - {"first_training_dispatch_authorized"}
+        _expect(all(conditions[name]["passed"] for name in prerequisites), "first-training authorization requires every admission prerequisite")
+    expected_status = "ready" if not blocking else "blocked"
+    _expect(record.get("admission_status") == expected_status, "admission status does not match its conditions")
+    return {
+        "admission_status": expected_status,
+        "blocking_conditions": sorted(blocking),
+        "experiment_id": experiment["experiment_id"],
+        "identity_verified": True,
+        "observed": observed,
+        "source_revision": experiment["source_revision"],
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("record", nargs="?", type=Path, default=DEFAULT_RECORD)
+    args = parser.parse_args(argv)
+    try:
+        result = verify_record(args.record)
+    except (OSError, TypeError, KeyError, AdmissionRecordError) as error:
+        print(f"training admission record: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+    return 0 if result["admission_status"] == "ready" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
