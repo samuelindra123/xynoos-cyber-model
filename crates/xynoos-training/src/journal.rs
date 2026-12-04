@@ -14,8 +14,8 @@ use crate::{
     runtime::validate_root,
 };
 
-const MAGIC: &[u8; 8] = b"XYNOOSJ1";
-const PREFIX: usize = 96;
+const MAGIC: &[u8; 8] = b"XYNOOSJ2";
+const PREFIX: usize = 104;
 const FILE_BYTES: usize = PREFIX + 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,9 +30,13 @@ pub struct JournalProgress {
     pub attempted_supervised_tokens: u64,
     pub cumulative_work: u64,
     pub active_runtime_ns: u64,
+    /// Unspent part of the current process's persisted worst-case runtime reservation.
     pub reserved_runtime_ns: u64,
+    /// Precharged optimizer update attempts; this is not the number of successful updates.
     pub attempted_updates: u64,
     pub checkpoint_sequence: u64,
+    /// Number of admitted native run/resume processes in this lineage, including the initial run.
+    pub process_attempts: u64,
 }
 
 #[derive(Debug)]
@@ -108,6 +112,7 @@ impl RunJournal {
             reserved_runtime_ns: 0,
             attempted_updates: checkpoint.attempted_updates,
             checkpoint_sequence: checkpoint.checkpoint_sequence,
+            process_attempts: 0,
         });
         validate_progress(progress, checkpoint, limits)?;
         if progress.reserved_runtime_ns != 0 {
@@ -156,12 +161,17 @@ impl RunJournal {
         Ok(())
     }
 
-    /// Reserve at most one attempt's full runtime before admitting any work.
-    /// A crash leaves the reservation in the journal and resume charges it in
-    /// full, so process restarts cannot refund unrecorded runtime.
+    /// Admit one native run/resume process and reserve its worst-case runtime
+    /// before any model work. The durable process counter is independent of
+    /// optimizer update attempts. A crash leaves the reservation in the
+    /// journal and resume charges it in full, so restarts cannot refund
+    /// unrecorded runtime.
     pub fn begin_attempt(&mut self) -> Result<Instant> {
         if self.attempt_started.is_some() || self.progress.reserved_runtime_ns != 0 {
             return Err(TrainingError::InvalidConfiguration);
+        }
+        if self.progress.process_attempts >= self.limits.max_process_attempts() {
+            return Err(TrainingError::BudgetExhausted("process_attempts"));
         }
         let total_cap = duration_ns(self.limits.max_runtime())?;
         let attempt_cap = duration_ns(self.limits.max_attempt_runtime())?;
@@ -174,6 +184,11 @@ impl RunJournal {
         }
         self.attempt_base_runtime_ns = self.progress.active_runtime_ns;
         self.attempt_reservation_ns = reservation;
+        self.progress.process_attempts = self
+            .progress
+            .process_attempts
+            .checked_add(1)
+            .ok_or(TrainingError::ArithmeticOverflow)?;
         self.progress.reserved_runtime_ns = reservation;
         // Return the exact clock origin used by the durable journal. The
         // trainer uses it for admission and reporting so reservation I/O is
@@ -316,6 +331,7 @@ impl RunJournal {
             self.progress.reserved_runtime_ns,
             self.progress.attempted_updates,
             self.progress.checkpoint_sequence,
+            self.progress.process_attempts,
         ];
         for (index, value) in values.into_iter().enumerate() {
             let start = 40 + index * 8;
@@ -348,6 +364,7 @@ fn validate_progress(
         || progress.attempted_supervised_tokens > limits.supervised_tokens()
         || progress.cumulative_work > limits.cumulative_work()
         || progress.attempted_updates > limits.max_updates()
+        || progress.process_attempts > limits.max_process_attempts()
         || progress.reserved_runtime_ns > duration_ns(limits.max_attempt_runtime())?
         || (progress.reserved_runtime_ns != 0 && active_and_reserved > max_runtime)
     {
@@ -376,7 +393,7 @@ fn read_journal(path: &Path, digest: [u8; 32]) -> Result<Option<JournalProgress>
             "run_journal_identity_or_checksum",
         ));
     }
-    let mut values = [0_u64; 7];
+    let mut values = [0_u64; 8];
     for (index, value) in values.iter_mut().enumerate() {
         let start = 40 + index * 8;
         *value = u64::from_le_bytes(
@@ -393,6 +410,7 @@ fn read_journal(path: &Path, digest: [u8; 32]) -> Result<Option<JournalProgress>
         reserved_runtime_ns: values[4],
         attempted_updates: values[5],
         checkpoint_sequence: values[6],
+        process_attempts: values[7],
     }))
 }
 
@@ -480,6 +498,7 @@ mod tests {
         assert_eq!(pre_crash.attempted_consumed_tokens, 32);
         assert_eq!(pre_crash.attempted_supervised_tokens, 20);
         assert_eq!(pre_crash.cumulative_work, 300);
+        assert_eq!(pre_crash.process_attempts, 1);
         assert!(pre_crash.reserved_runtime_ns > 0);
         drop(journal);
 
@@ -489,12 +508,85 @@ mod tests {
         assert_eq!(after_crash.attempted_consumed_tokens, 32);
         assert_eq!(after_crash.attempted_supervised_tokens, 20);
         assert_eq!(after_crash.cumulative_work, 300);
+        assert_eq!(after_crash.process_attempts, 1);
         assert_eq!(
             after_crash.active_runtime_ns,
             Duration::from_secs(10).as_nanos() as u64
         );
         assert_eq!(after_crash.reserved_runtime_ns, 0);
         drop(recovered);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn one_recovery_process_is_allowed_but_a_third_process_fails_closed() {
+        let root = root();
+        let digest = [0x6c; 32];
+        let limits = RunLimits::new(
+            1,
+            15,
+            480,
+            480,
+            8_000_000_000,
+            64 * 1024 * 1024,
+            Duration::from_secs(180),
+            Duration::from_secs(90),
+            1,
+            14,
+        )
+        .unwrap()
+        .with_max_process_attempts(2)
+        .unwrap();
+
+        let mut first =
+            RunJournal::open(&root, digest, CheckpointCounters::default(), limits).unwrap();
+        first.begin_attempt().unwrap();
+        first.precharge_update(287_434_548).unwrap();
+        assert_eq!(first.progress().attempted_updates, 1);
+        assert_eq!(first.progress().process_attempts, 1);
+        assert!(
+            first.progress().reserved_runtime_ns < 90_000_000_000
+                && first.progress().reserved_runtime_ns > 89_000_000_000
+        );
+        assert_eq!(
+            first.progress().active_runtime_ns + first.progress().reserved_runtime_ns,
+            90_000_000_000
+        );
+        drop(first);
+
+        let mut recovery =
+            RunJournal::open_existing(&root, digest, CheckpointCounters::default(), limits)
+                .unwrap();
+        assert_eq!(recovery.progress().attempted_updates, 1);
+        assert_eq!(recovery.progress().process_attempts, 1);
+        assert_eq!(recovery.progress().active_runtime_ns, 90_000_000_000);
+        assert_eq!(recovery.progress().reserved_runtime_ns, 0);
+        recovery.begin_attempt().unwrap();
+        assert_eq!(recovery.progress().process_attempts, 2);
+        assert_eq!(recovery.progress().attempted_updates, 1);
+        recovery.finish_attempt().unwrap();
+        drop(recovery);
+
+        let mut exhausted =
+            RunJournal::open_existing(&root, digest, CheckpointCounters::default(), limits)
+                .unwrap();
+        let before_rejection = exhausted.progress();
+        assert!(before_rejection.active_runtime_ns < 180_000_000_000);
+        assert_eq!(
+            exhausted.begin_attempt(),
+            Err(TrainingError::BudgetExhausted("process_attempts"))
+        );
+        assert_eq!(exhausted.progress(), before_rejection);
+        assert_eq!(exhausted.progress().attempted_updates, 1);
+        assert_eq!(exhausted.progress().process_attempts, 2);
+        drop(exhausted);
+
+        assert_eq!(
+            RunJournal::inspect(&root, digest, limits)
+                .unwrap()
+                .process_attempts,
+            2
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

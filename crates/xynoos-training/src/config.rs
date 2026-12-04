@@ -12,6 +12,8 @@ use crate::provenance::{SOURCE_REPOSITORY_ID, SourceIdentity};
 use crate::{EvaluationLimits, LinearWarmupDecay, Result, TrainingError, TrainingMemoryPlan};
 
 pub const MODEL_ID: &str = "xynoos-cyber-0.1";
+/// Hard maximum for one initial run process and one recovery process.
+pub const MAX_PROCESS_ATTEMPTS: u64 = 2;
 const SPECIAL_REGISTRY: &[u8] = b"XYNOOS-SPECIALS-V1|BOS=256|EOS=257|PAD=258|DOC_SEP=259";
 const MIB: usize = 1024 * 1024;
 
@@ -22,6 +24,7 @@ pub struct RunLimits {
     consumed_tokens: u64,
     supervised_tokens: u64,
     cumulative_work: u64,
+    max_process_attempts: u64,
     owned_memory_bytes: usize,
     max_runtime: Duration,
     max_attempt_runtime: Duration,
@@ -69,6 +72,7 @@ impl RunLimits {
             consumed_tokens,
             supervised_tokens,
             cumulative_work,
+            max_process_attempts: MAX_PROCESS_ATTEMPTS,
             owned_memory_bytes,
             max_runtime,
             max_attempt_runtime,
@@ -91,6 +95,17 @@ impl RunLimits {
     }
     pub fn cumulative_work(self) -> u64 {
         self.cumulative_work
+    }
+    /// Maximum admitted native run/resume processes for this lineage.
+    pub fn max_process_attempts(self) -> u64 {
+        self.max_process_attempts
+    }
+    pub fn with_max_process_attempts(mut self, maximum: u64) -> Result<Self> {
+        if maximum == 0 || maximum > MAX_PROCESS_ATTEMPTS {
+            return Err(TrainingError::InvalidConfiguration);
+        }
+        self.max_process_attempts = maximum;
+        Ok(self)
     }
     pub fn owned_memory_bytes(self) -> usize {
         self.owned_memory_bytes
@@ -489,6 +504,7 @@ impl TrainingConfig {
             self.limits.consumed_tokens,
             self.limits.supervised_tokens,
             self.limits.cumulative_work,
+            self.limits.max_process_attempts,
             self.limits.owned_memory_bytes as u64,
             self.limits.max_runtime.as_nanos() as u64,
             self.limits.max_attempt_runtime.as_nanos() as u64,

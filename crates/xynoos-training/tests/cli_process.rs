@@ -109,6 +109,7 @@ fn setup(base: &Path, experiment_id: &str) -> (PathBuf, PathBuf) {
             "owned_memory_bytes":67108864,
             "max_runtime_seconds":30,
             "max_attempt_runtime_seconds":15,
+            "max_process_attempts":2,
             "checkpoint_every_updates":1,
             "validation_every_updates":1
         },
@@ -807,7 +808,11 @@ fn validate_rejects_untrusted_source_configuration_and_over_budget_retained_meta
     write_config(&config_path, &changed);
     let output = cli("validate", Some(&config_path), &root, &[]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("dataset admission"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("dataset admission"),
+        "unexpected admission error: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(!root.join("checkpoint.xyckpt").exists());
 }
 

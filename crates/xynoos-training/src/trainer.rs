@@ -216,6 +216,7 @@ pub struct TrainingReport {
     pub stop_reason: StopReason,
     pub counters: CheckpointCounters,
     pub attempt_runtime_ns: u64,
+    pub process_attempts: u64,
     pub last_loss: Option<f64>,
     pub last_pre_clip_norm: Option<f64>,
     pub last_post_clip_norm: Option<f64>,
@@ -240,6 +241,7 @@ impl TrainingReport {
             "model_id": crate::MODEL_ID,
             "stop_reason": self.stop_reason.as_str(),
             "attempt_runtime_ns": self.attempt_runtime_ns,
+            "process_attempts": self.process_attempts,
             "counters": counter_json(self.counters),
             "last_loss": self.last_loss,
             "last_pre_clip_gradient_norm": self.last_pre_clip_norm,
@@ -375,6 +377,7 @@ impl<S: BatchSource> Trainer<S> {
                 || progress.active_runtime_ns != 0
                 || progress.attempted_updates != 0
                 || progress.checkpoint_sequence != 0
+                || progress.process_attempts != 0
             {
                 return Err(TrainingError::Checkpoint("lineage_exists_use_resume"));
             }
@@ -1470,6 +1473,7 @@ impl<S: BatchSource> Trainer<S> {
             stop_reason: reason,
             counters: self.counters,
             attempt_runtime_ns,
+            process_attempts: self.journal.progress().process_attempts,
             last_loss: self.last_loss,
             last_pre_clip_norm: self.last_clip.map(|m| m.pre_clip_norm),
             last_post_clip_norm: self.last_clip.map(|m| m.post_clip_norm),

@@ -93,6 +93,77 @@ struct Prepared {
     stream: StreamConfig,
     dataset_root: PathBuf,
     inference_external_memory_bytes: usize,
+    program_work: Option<ProgramWorkBudget>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProgramWorkBudget {
+    ceiling: u64,
+    lineage_ceiling: u64,
+    state_present_recovery: u64,
+    state_absent_recovery: u64,
+    second_recovery: u64,
+    initialization: u64,
+    baseline_ceiling: u64,
+    scorer_ceiling: u64,
+}
+
+impl ProgramWorkBudget {
+    fn phase_ceilings(self) -> CliResult<u64> {
+        self.initialization
+            .checked_add(self.baseline_ceiling)
+            .and_then(|work| work.checked_add(self.scorer_ceiling))
+            .ok_or_else(|| "program work phase ceiling overflow".into())
+    }
+
+    fn max_admitted_program_work(self) -> CliResult<u64> {
+        self.lineage_ceiling
+            .checked_add(self.phase_ceilings()?)
+            .ok_or_else(|| "program work aggregate ceiling overflow".into())
+    }
+
+    fn required_recovery_program_work(self) -> CliResult<u64> {
+        self.state_absent_recovery
+            .checked_add(self.phase_ceilings()?)
+            .ok_or_else(|| "program recovery work aggregate overflow".into())
+    }
+
+    fn validate(self, run_lineage_ceiling: u64) -> CliResult<()> {
+        if self.ceiling == 0
+            || self.lineage_ceiling != run_lineage_ceiling
+            || self.state_present_recovery == 0
+            || self.state_absent_recovery < self.state_present_recovery
+            || self.state_absent_recovery > self.lineage_ceiling
+            || self.second_recovery == 0
+            || self.initialization == 0
+            || self.baseline_ceiling == 0
+            || self.scorer_ceiling == 0
+            || self
+                .state_absent_recovery
+                .checked_add(self.second_recovery)
+                .is_none_or(|work| work <= self.lineage_ceiling)
+            || self.max_admitted_program_work()? > self.ceiling
+            || self.required_recovery_program_work()? > self.ceiling
+        {
+            return Err("program work budget is inconsistent or exceeds its ceiling".into());
+        }
+        Ok(())
+    }
+
+    fn json(self) -> CliResult<Value> {
+        Ok(json!({
+            "ceiling": self.ceiling,
+            "lineage_ceiling": self.lineage_ceiling,
+            "state_present_recovery_work": self.state_present_recovery,
+            "state_absent_recovery_work": self.state_absent_recovery,
+            "second_recovery_work": self.second_recovery,
+            "initialization_work": self.initialization,
+            "baseline_work_ceiling": self.baseline_ceiling,
+            "scorer_work_ceiling": self.scorer_ceiling,
+            "maximum_admitted_program_work": self.max_admitted_program_work()?,
+            "required_recovery_program_work": self.required_recovery_program_work()?,
+        }))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,7 +371,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
             };
             match args.command {
                 CommandKind::Validate => {
-                    let result = validation_json(&prepared, &args.root);
+                    let result = validation_json(&prepared, &args.root).map_err(report)?;
                     println!("{result}");
                     Ok(())
                 }
@@ -355,6 +426,7 @@ fn dispatch(args: Args) -> Result<(), i32> {
                                 "active_runtime_ns": progress.active_runtime_ns,
                                 "reserved_runtime_ns": progress.reserved_runtime_ns,
                                 "attempted_updates": progress.attempted_updates,
+                                "process_attempts": progress.process_attempts,
                                 "checkpoint_sequence": progress.checkpoint_sequence,
                             },
                             "final_report": final_report,
@@ -1134,7 +1206,7 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
             "gradient_clip",
             "seed",
         ],
-        &["evaluation"],
+        &["evaluation", "program_work"],
     )?;
     if u64_value(top, "schema_version")? != 2 {
         return Err("unsupported configuration schema".into());
@@ -1183,6 +1255,7 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
             "owned_memory_bytes",
             "max_runtime_seconds",
             "max_attempt_runtime_seconds",
+            "max_process_attempts",
             "checkpoint_every_updates",
             "validation_every_updates",
         ],
@@ -1204,7 +1277,11 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
         u64_value(limits_obj, "checkpoint_every_updates")?,
         u64_value(limits_obj, "validation_every_updates")?,
     )
-    .map_err(|error| format!("run limits: {error:?}"))?;
+    .map_err(|error| format!("run limits: {error:?}"))?
+    .with_max_process_attempts(u64_value(limits_obj, "max_process_attempts")?)
+    .map_err(|error| format!("process attempt limit: {error:?}"))?;
+    let program_work =
+        parse_program_work_budget(top.get("program_work"), run_limits.cumulative_work())?;
     let autograd_obj = object(
         required(top, "autograd")?,
         &["bytes", "values", "operations", "work"],
@@ -1455,6 +1532,7 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
         stream,
         dataset_root,
         inference_external_memory_bytes,
+        program_work,
     })
 }
 
@@ -1516,6 +1594,7 @@ fn execute(root: &Path, prepared: &mut Prepared, resume: bool) -> CliResult<()> 
             "completed_updates": report.counters.completed_updates,
             "committed_cursor": report.counters.committed_cursor,
             "attempted_consumed_tokens": report.counters.attempted_consumed_tokens,
+            "process_attempts": report.process_attempts,
             "committed_consumed_tokens": report.counters.committed_consumed_tokens,
             "committed_supervised_tokens": report.counters.committed_supervised_tokens,
             "cumulative_work": report.counters.cumulative_work,
@@ -1553,6 +1632,7 @@ fn publish_startup_failure(root: &Path, prepared: &Prepared, detail: &str) -> Cl
             "active_runtime_ns":p.active_runtime_ns,
             "reserved_runtime_ns":p.reserved_runtime_ns,
             "attempted_updates":p.attempted_updates,
+            "process_attempts":p.process_attempts,
             "checkpoint_sequence":p.checkpoint_sequence,
         })),
     });
@@ -2459,8 +2539,8 @@ fn clear_stale_process_identity(root: &Path) -> CliResult<()> {
     sync_directory(root, "stale process identity cleanup")
 }
 
-fn validation_json(prepared: &Prepared, root: &Path) -> Value {
-    json!({
+fn validation_json(prepared: &Prepared, root: &Path) -> CliResult<Value> {
+    Ok(json!({
         "status":"valid",
         "experiment_id":prepared.experiment_id,
         "repository_id":prepared.source_repository_id,
@@ -2478,6 +2558,7 @@ fn validation_json(prepared: &Prepared, root: &Path) -> Value {
         "artifact_root":root,
         "run_config_sha256":hex(&prepared.config.digest(&prepared.identity)),
         "configuration_file_sha256":hex(&prepared.config_sha256),
+        "program_work":prepared.program_work.map(ProgramWorkBudget::json).transpose()?,
         "limits":{
             "max_updates":prepared.config.limits().max_updates(),
             "consumed_tokens":prepared.config.limits().consumed_tokens(),
@@ -2486,6 +2567,7 @@ fn validation_json(prepared: &Prepared, root: &Path) -> Value {
             "owned_memory_bytes":prepared.config.limits().owned_memory_bytes(),
             "max_runtime_seconds":prepared.config.limits().max_runtime().as_secs(),
             "max_attempt_runtime_seconds":prepared.config.limits().max_attempt_runtime().as_secs(),
+            "max_process_attempts":prepared.config.limits().max_process_attempts(),
         },
         "evaluation_limits":{
             "max_batches":prepared.config.validation_limits().max_batches(),
@@ -2496,7 +2578,7 @@ fn validation_json(prepared: &Prepared, root: &Path) -> Value {
         },
         "source_kind":"manifest-v1-stream",
         "batch":{"B":1,"T":MODEL_T},
-    })
+    }))
 }
 
 fn write_sidecar(root: &Path, prepared: &Prepared) -> CliResult<()> {
@@ -2788,6 +2870,40 @@ fn object<'a>(value: &'a Value, allowed: &[&str]) -> CliResult<&'a Map<String, V
     Ok(object)
 }
 
+fn parse_program_work_budget(
+    value: Option<&Value>,
+    run_lineage_ceiling: u64,
+) -> CliResult<Option<ProgramWorkBudget>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let values = object(
+        value,
+        &[
+            "ceiling",
+            "lineage_ceiling",
+            "state_present_recovery_work",
+            "state_absent_recovery_work",
+            "second_recovery_work",
+            "initialization_work",
+            "baseline_work_ceiling",
+            "scorer_work_ceiling",
+        ],
+    )?;
+    let budget = ProgramWorkBudget {
+        ceiling: u64_value(values, "ceiling")?,
+        lineage_ceiling: u64_value(values, "lineage_ceiling")?,
+        state_present_recovery: u64_value(values, "state_present_recovery_work")?,
+        state_absent_recovery: u64_value(values, "state_absent_recovery_work")?,
+        second_recovery: u64_value(values, "second_recovery_work")?,
+        initialization: u64_value(values, "initialization_work")?,
+        baseline_ceiling: u64_value(values, "baseline_work_ceiling")?,
+        scorer_ceiling: u64_value(values, "scorer_work_ceiling")?,
+    };
+    budget.validate(run_lineage_ceiling)?;
+    Ok(Some(budget))
+}
+
 fn object_with_optional<'a>(
     value: &'a Value,
     required: &[&str],
@@ -2934,6 +3050,37 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect()
+    }
+
+    #[test]
+    fn objective_a_program_work_budget_admits_one_recovery_and_rejects_a_second() {
+        let budget = ProgramWorkBudget {
+            ceiling: 10_000_000_000,
+            lineage_ceiling: 8_000_000_000,
+            state_present_recovery: 5_903_882_668,
+            state_absent_recovery: 7_101_720_396,
+            second_recovery: 1_200_065_952,
+            initialization: 40_236_560,
+            baseline_ceiling: 900_000_000,
+            scorer_ceiling: 600_000_000,
+        };
+        budget.validate(8_000_000_000).unwrap();
+        assert_eq!(budget.max_admitted_program_work().unwrap(), 9_540_236_560);
+        assert_eq!(
+            budget.required_recovery_program_work().unwrap(),
+            8_641_956_956
+        );
+        assert!(budget.max_admitted_program_work().unwrap() <= budget.ceiling);
+        assert!(budget.lineage_ceiling - budget.state_absent_recovery < budget.second_recovery);
+
+        let mut permits_second_recovery = budget;
+        permits_second_recovery.state_absent_recovery = 6_600_000_000;
+        permits_second_recovery.ceiling = 10_000_000_000;
+        assert!(permits_second_recovery.validate(8_000_000_000).is_err());
+
+        let mut aggregate_overflow = budget;
+        aggregate_overflow.ceiling = 9_000_000_000;
+        assert!(aggregate_overflow.validate(8_000_000_000).is_err());
     }
 
     #[test]
@@ -3165,6 +3312,7 @@ mod tests {
                 "owned_memory_bytes":67108864,
                 "max_runtime_seconds":120,
                 "max_attempt_runtime_seconds":90,
+                "max_process_attempts":2,
                 "checkpoint_every_updates":1,
                 "validation_every_updates":14
             },

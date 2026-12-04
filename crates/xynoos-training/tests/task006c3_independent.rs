@@ -366,6 +366,7 @@ fn independent_sidecar_interruption_leaves_only_recoverable_staging() {
             "owned_memory_bytes":67108864,
             "max_runtime_seconds":30,
             "max_attempt_runtime_seconds":15,
+            "max_process_attempts":2,
             "checkpoint_every_updates":1,
             "validation_every_updates":1
         },
