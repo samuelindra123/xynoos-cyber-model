@@ -25,6 +25,20 @@ def native_run_config_sha256(validation_report, raw_config_sha256, source_sha):
     return run_config_sha256
 
 
+def require_native_run_config_sha256(
+    validation_report, raw_config_sha256, source_sha, expected_run_config_sha256
+):
+    """Require native validation to match the frozen typed configuration digest."""
+    if not _HEX_SHA256.fullmatch(expected_run_config_sha256 or ""):
+        raise ValueError("expected native run-configuration digest must be a lowercase SHA-256 value")
+    observed = native_run_config_sha256(
+        validation_report, raw_config_sha256, source_sha
+    )
+    if observed != expected_run_config_sha256:
+        raise ValueError("native run-configuration digest differs from the frozen experiment identity")
+    return observed
+
+
 def final_validation_uses_run_config(final_validation_state, run_config_sha256):
     """Bind final validation state to the native digest, not the raw JSON hash."""
     return (

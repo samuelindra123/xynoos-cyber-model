@@ -26,6 +26,7 @@ The superseded PR #22 head 2c95414b904e24c9988bab390292aa40bd570a09 is not an an
 | Scientific pilot preparation | Objective A v4 source, data, baseline, and frozen threshold review passed. Its public test is observed diagnostic data, not an untouched holdout. No optimizer update on Objective A v4 has run. | Prepared; not admitted for training |
 | Local recovery package integrity | I3 independent review and exact-head CI [46363805547](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46363805547) passed at the I3 candidate. The tool creates and verifies a bounded local SHA-256 manifest; it does not upload or download. | Local controls passed; off-host recovery pending |
 | Local private-store transfer | TASK 006-I4 adds immutable POSIX-store publish, interruption-resumable staging, verified restore, and exact-identity cleanup with explicit approval. The local synthetic transfer suite passed 11/11 tests; combined manifest/transfer tests passed 28/28 locally. No remote mount or provider was used. | Local path verified; provider and workflow integration pending |
+| Training admission record | `TASK-006-U-TRAINING-ADMISSION.json` pins the run and aggregate budgets. Its deterministic checker rehashes the tracked config, dataset manifest, task-index, tokenizer, and fit record; it also checks gate completeness, private-store details, recovery and qualification dependencies, and blocks training until all required evidence is present. Three checker controls pass; current verdict is `blocked` with 13 conditions open. | Prepared and fail-closed |
 | Consolidated candidate baseline | PR #36 incorporates PR #37 and contains journal-v2 process-attempt limits, native program-work admission, CLI/workflow approval gates, and the immutable v4 resource bundle. The exact candidate revision and current Foundation CI status are recorded in PR #36. | Candidate pushed; exact-head CI status on PR |
 
 TASK 006-K finalization recovery (`a90fc5591c6c24089c8c0af265c5e0ef01709535`, PR #37) is now integrated into `integration/task-006-007-acceptance-candidate` (PR #36). Process-synchronized recovery and work-exhaustion controls pass, separate Luna review passed, and exact-head Foundation CI passed at `a90fc55` in run [46729428574](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/46729428574). See [the TASK 006-K recovery report](TASK-006-K-FINALIZATION-RECOVERY.md).
@@ -73,6 +74,16 @@ gh workflow run train-cpu.yml --ref integration/task-006-007-acceptance-candidat
 This is a prepared command, not authorization to run it. It is currently
 blocked by the private-persistence guard; the accepted workflow/config branch
 and exact digests must be reverified after any merge or bundle update.
+
+## Machine-checkable training admission
+
+The explicit gate record is [TASK-006-U-TRAINING-ADMISSION.json](TASK-006-U-TRAINING-ADMISSION.json). It pins the experiment, source, raw/native config digests, dataset and tokenizer identities, private-store requirements, and aggregate run budgets. Owner-dependent conditions remain false with reasons; actual Objective A optimizer updates, qualification runs, and dispatches are all recorded as zero. `train-cpu.yml` invokes the checker before a training run can proceed and compares the native Rust validation digest with the frozen typed digest before execution; the earlier private-storage guard currently rejects training dispatches before checkout. After updating the record with evidence, check it locally with:
+
+```sh
+python3 tools/validate_training_admission.py docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+```
+
+Exit code `2` and `admission_status=blocked` are expected until every required gate passes. Invalid identities or inconsistent budget/status fields return exit code `1`. A `ready` result requires every listed condition, including exact accepted source SHA, independent review, private recovery, three completed qualifications, approved aggregate budget, and separate first-training dispatch authorization.
 
 Colab provisioning, paid compute, external data, private artifact transfer, main modification, model release, and actual first-training dispatch have not occurred.
 

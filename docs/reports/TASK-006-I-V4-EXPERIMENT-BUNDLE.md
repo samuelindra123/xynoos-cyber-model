@@ -28,7 +28,7 @@ bytes on the default branch before any optimizer update is permitted.
 | Configuration file SHA-256 | d046a1e4e7e5b1d400e8778ba0fd90183e4b8334e030161e06974a07295c5314 |
 | Native run-configuration SHA-256 | dc1e32d25d42741c437be4c079075c92f8d335402fc3e69b1079e78016c0c4bf |
 | Dataset ID | c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523 |
-| Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f613faa912bca787f1 |
+| Dataset manifest SHA-256 | 83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1 |
 | Task-index SHA-256, supplied separately at dispatch | 5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e |
 | Tokenizer artifact SHA-256 | b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73 |
 | Tokenizer fit-record SHA-256 | c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f |
@@ -202,9 +202,9 @@ mutable `main` revision after a squash merge without verifying these bindings.
 
 - Native non-training preflight: passed at source `cfd33e14f1d3816cc8f931a3f611e89706e66dce`; raw canonical config SHA-256 `d046a1e4e7e5b1d400e8778ba0fd90183e4b8334e030161e06974a07295c5314`; native run-config SHA-256 `dc1e32d25d42741c437be4c079075c92f8d335402fc3e69b1079e78016c0c4bf`; program admission reported `8,641,956,956` required recovery work and `9,540,236,560` maximum admitted work against the 10B ceiling. The preflight used an ephemeral equivalent config with absolute data paths; the hosted workflow must verify the tracked raw digest and repository-relative paths.
 - Hosted validation-only workflow preflight: unavailable until the candidate workflow is accepted into the default branch.
-- Objective A v4 optimizer updates: none.
+- Objective A v4 optimizer updates: none. The machine-checkable admission record ([TASK 006-U](TASK-006-U-TRAINING-ADMISSION.json)) reports blocked until owner acceptance, current exact-head CI, independent review, approved policy/storage/recovery, all three qualifications, aggregate budget, and run-specific dispatch are evidenced.
 - Three provider workload runs: not authorized; not run.
-- Resource admission implementation: local synthetic journal and work-envelope tests pass; two Objective A process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. The separate TASK 006-K recovery control uses an explicit four-process test cap; default and Objective A remain two. The 43ae09e exact-head Foundation CI run completed all debug/release tests with 220 checks each, then failed because its final total assertion still expected 216. The assertion is corrected to 220; exact-head rerun and independent review remain pending.
+- Resource admission implementation: local synthetic journal and work-envelope tests pass; two Objective A process attempts, the distinct 15-update-attempt cap, runtime reservations, state-absent replay, and aggregate work checks are machine-enforced. Policy adoption remains pending explicit owner approval. The separate TASK 006-K recovery control uses an explicit four-process test cap; default and Objective A remain two. Foundation CI run [47398289826](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47398289826) passed at head `864aa788` after the expected check total was corrected to 220. The machine-checkable admission record and validator are subsequent changes; their exact-head CI and independent review remain pending.
 - Private checkpoint persistence and restore: not authorized; procedure prepared.
 - Trained model, learning result, and trained-weight inference: none.
 - First-training dispatch and public release: not authorized; not run.

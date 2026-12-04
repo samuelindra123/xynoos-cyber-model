@@ -68,6 +68,11 @@ jobs:
           fetch-depth: 0
           path: config-revision
 
+      - name: Require complete machine-checked training admission
+        if: ${{ inputs.authorize_training_run }}
+        working-directory: ${{ github.workspace }}/config-revision
+        run: python3 tools/validate_training_admission.py docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+
       - name: Check out the independently attested source revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,6 +298,10 @@ jobs:
         env:
           TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
           RUN_ID: ${{ github.run_id }}
+          RUN_AUTHORIZED: ${{ inputs.authorize_training_run }}
+          CONFIG_WORKSPACE: ${{ github.workspace }}/config-revision
+          CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          SOURCE_SHA: ${{ inputs.source_revision }}
         run: |
           set -euo pipefail
           artifact_root="$RUNNER_TEMP/xynoos-cpu-$RUN_ID"
@@ -301,6 +310,30 @@ jobs:
           echo "ARTIFACT_ROOT=$artifact_root" >> "$GITHUB_ENV"
           echo "VALIDATION_PATH=$validation_path" >> "$GITHUB_ENV"
           "$TRAIN_BIN" validate --config "$CONFIG_ABS" --artifact-root "$artifact_root" > "$validation_path"
+          if [ "$RUN_AUTHORIZED" = "true" ]; then
+            CONFIG_WORKSPACE="$CONFIG_WORKSPACE" CONFIG_SHA256="$CONFIG_SHA256" SOURCE_SHA="$SOURCE_SHA" VALIDATION_PATH="$validation_path" python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          config_workspace = Path(os.environ["CONFIG_WORKSPACE"]).resolve(strict=True)
+          sys.path.insert(0, str(config_workspace / "tools"))
+          from training_workflow_identity import require_native_run_config_sha256
+
+          admission_path = config_workspace / "docs/reports/TASK-006-U-TRAINING-ADMISSION.json"
+          admission = json.loads(admission_path.read_text(encoding="utf-8"))
+          validation = json.loads(Path(os.environ["VALIDATION_PATH"]).read_text(encoding="utf-8"))
+          expected = admission["experiment"]["config_typed_sha256"]
+          observed = require_native_run_config_sha256(
+              validation,
+              os.environ["CONFIG_SHA256"],
+              os.environ["SOURCE_SHA"],
+              expected,
+          )
+          print(f"Native run-configuration SHA-256 matches frozen experiment: {observed}")
+          PY
+          fi
 
       - name: Execute the explicitly authorized finite run
         id: execute

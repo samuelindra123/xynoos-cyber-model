@@ -6,6 +6,7 @@ from tools.training_workflow_identity import (
     final_validation_uses_run_config,
     matches_run_identity,
     native_run_config_sha256,
+    require_native_run_config_sha256,
 )
 
 
@@ -50,6 +51,18 @@ class TrainingWorkflowIdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different configuration bytes"):
             native_run_config_sha256(
                 self.validation_report(), "c" * 64, SOURCE_SHA
+            )
+
+    def test_native_digest_must_match_the_frozen_experiment_identity(self):
+        self.assertEqual(
+            require_native_run_config_sha256(
+                self.validation_report(), RAW_CONFIG_SHA, SOURCE_SHA, RUN_CONFIG_SHA
+            ),
+            RUN_CONFIG_SHA,
+        )
+        with self.assertRaisesRegex(ValueError, "differs from the frozen experiment"):
+            require_native_run_config_sha256(
+                self.validation_report(), RAW_CONFIG_SHA, SOURCE_SHA, "c" * 64
             )
 
     def test_source_mismatch_is_rejected(self):

@@ -50,6 +50,7 @@ jobs:
             docs/reports/TASK-006-F-BASELINE-AND-INTEGRATION-AUDIT.md docs/reports/TASK-006-F-RUNTIME-VERIFICATION.md docs/reports/TASK-006-F-NUMERICAL-VERIFICATION.md docs/reports/TASK-006-F-SCIENTIFIC-EVALUATION-AUDIT.md
             docs/reports/TASK-006-F-CHECKPOINT-RECOVERY-VERIFICATION.md docs/reports/TASK-006-F-COMPUTE-FEASIBILITY.md docs/reports/TASK-006-F-INTEGRATION-TRACEABILITY.md docs/reports/TASK-006-F-FIRST-TRAINING-READINESS.md
             docs/reports/TASK-007-NATIVE-INFERENCE-QUALIFICATION.md docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md
+            docs/reports/TASK-006-U-TRAINING-ADMISSION.json
             research/README.md models/README.md datasets/README.md benchmarks/README.md experiments/README.md
             datasets/task006-objective-a-v2/manifest.json datasets/task006-objective-a-v2/sources.jsonl datasets/task006-objective-a-v2/documents.jsonl datasets/task006-objective-a-v2/tokenizer-fit.jsonl datasets/task006-objective-a-v2/tokenizer.tsv datasets/task006-objective-a-v2/task-index.json
             datasets/task006-objective-a-v3/manifest.json datasets/task006-objective-a-v3/sources.jsonl datasets/task006-objective-a-v3/documents.jsonl datasets/task006-objective-a-v3/tokenizer-fit.jsonl datasets/task006-objective-a-v3/tokenizer.tsv datasets/task006-objective-a-v3/task-index.json
@@ -61,6 +62,8 @@ jobs:
             tools/task006_objective_a_v4.py tools/task006_objective_a_v4_audit.py tools/fixtures/task006-objective-a-v4-audit.json
             tools/checkpoint_transfer_manifest.py tools/tests/test_checkpoint_transfer_manifest.py
             tools/checkpoint_transfer_store.py tools/tests/test_checkpoint_transfer_store.py
+            tools/training_workflow_identity.py tools/tests/test_training_workflow_identity.py
+            tools/validate_training_admission.py tools/tests/test_training_admission.py
             crates/xynoos-data/tests/task006_objective_a_v2.rs crates/xynoos-data/tests/task006_objective_a_v3.rs
             crates/xynoos-data/tests/task006_objective_a_v4.rs
           )
