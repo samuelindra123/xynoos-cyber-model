@@ -36,7 +36,7 @@ The UTF-8 JSON file is limited to 16 KiB. Every required key is present; there a
 | `dataset_id`, `dataset_manifest_sha256`, `tokenizer_sha256` | Exact admitted identities; each digest is lowercase SHA-256 where applicable |
 | `optimizer` | Exactly `beta1`, `beta2`, `epsilon`, `weight_decay`; validated by the existing AdamW constructor |
 | `schedule` | Exactly `total_updates`, `warmup_updates`, `peak_rate`, `final_rate`; validated by the existing one-based schedule |
-| `limits` | Exactly `microbatches_per_update`, `max_updates`, consumed/supervised token caps, cumulative work, owned-memory bytes, cumulative and per-attempt runtime seconds, maximum process attempts, checkpoint cadence and validation cadence; each positive and within existing project maxima |
+| `limits` | Exactly `microbatches_per_update`, `max_updates`, consumed/supervised token caps, cumulative work, owned-memory bytes, cumulative and per-attempt runtime seconds, maximum process attempts (1–4; native default 2), checkpoint cadence and validation cadence; each positive and within existing project maxima. Each experiment binds its own cap. |
 | `program_work` | Optional in the generic CLI; when supplied, all work-ceiling and one-recovery fields are required and aggregate checked. The Objective A v4 workflow requires this object and checks its 10B program ceiling. |
 | `memory` | Exactly `data_allowance_bytes`; checked with the existing `TrainingMemoryPlan` |
 | `autograd` | Exactly byte, value, operation and work caps; values may not exceed existing `ResourceLimits` |

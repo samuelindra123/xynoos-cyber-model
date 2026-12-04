@@ -2241,6 +2241,9 @@ mod tests {
     }
 
     fn k_config(fixture: &Value, total_updates: u64, cumulative_work: u64) -> TrainingConfig {
+        // TASK 006-K deliberately starts a lock-holder recovery process and
+        // then a separate completing recovery process. The Objective A v4
+        // pilot remains explicitly bounded to two processes in its config.
         let limits = RunLimits::new(
             1,
             total_updates,
@@ -2253,6 +2256,8 @@ mod tests {
             1,
             1,
         )
+        .unwrap()
+        .with_max_process_attempts(4)
         .unwrap();
         TrainingConfig::new(
             AdamWConfig::new(0.9, 0.999, 1e-8, 0.01).unwrap(),

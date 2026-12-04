@@ -150,7 +150,76 @@ Only after that passes should the native training CLI run `status` and
 proves byte inventory and declared identity; it does not itself prove
 checkpoint compatibility, successful restoration, or resumability.
 
-Seventeen standard-library tests use temporary synthetic files and verify
+### TASK 006-I4 local POSIX store transfer controls
+
+`tools/checkpoint_transfer_store.py` now adds a provider-neutral local/POSIX
+store adapter around the manifest. It supports immutable `publish`, verified
+`restore` into a new directory, and exact-identity cleanup gated by
+`--approve-cleanup`. Store objects are named from the experiment ID and
+manifest digest; an existing object is never overwritten. Publication and
+restore use a private staging directory, bounded streaming copies, per-file
+SHA-256 checks, directory fsync, and atomic same-filesystem rename. A repeated
+command resumes the deterministic staging copy after interruption, reuses
+already verified files, and removes only this tool's private scratch files.
+Unexpected files, symlinks, hard links, special files, permission changes,
+identity mismatch, or manifest mismatch fail closed.
+
+This adapter requires an existing owner-only mode-`0700` POSIX directory that
+supports `flock`, file and directory `fsync`, and atomic directory rename.
+No cloud mount, provider API, remote credential, or destination has been
+configured or tested. Object stores without those semantics need a separate
+provider adapter and completion-marker qualification; the workflow continues
+to fail closed until that adapter is reviewed and configured.
+
+After a synthetic or authorized package has a verified manifest, publish it
+to the selected store:
+
+```sh
+python3 tools/checkpoint_transfer_store.py publish PRIVATE_STAGE PRIVATE_POSIX_STORE \
+  --manifest-sha256 PINNED_SHA256 \
+  --experiment-id EXPERIMENT_ID \
+  --source-sha SOURCE_COMMIT_SHA \
+  --config-sha256 CONFIG_SHA256 \
+  --dataset-id DATASET_ID \
+  --tokenizer-sha256 TOKENIZER_SHA256
+```
+
+Record the printed immutable `OBJECT_KEY` and manifest digest separately.
+Restore into a new directory under an existing owner-only parent:
+
+```sh
+python3 tools/checkpoint_transfer_store.py restore PRIVATE_POSIX_STORE "${RESTORE_PARENT:?set the approved absolute private parent}/restored" \
+  --manifest-sha256 PINNED_SHA256 \
+  --experiment-id EXPERIMENT_ID \
+  --source-sha SOURCE_COMMIT_SHA \
+  --config-sha256 CONFIG_SHA256 \
+  --dataset-id DATASET_ID \
+  --tokenizer-sha256 TOKENIZER_SHA256
+```
+
+After verification, inspect the restored checkpoint with the native CLI before
+resuming. Cleanup verifies the exact identity and manifest again and requires
+the printed object key plus an explicit approval flag:
+
+```sh
+python3 tools/checkpoint_transfer_store.py delete PRIVATE_POSIX_STORE \
+  --object-key OBJECT_KEY --approve-cleanup \
+  --manifest-sha256 PINNED_SHA256 \
+  --experiment-id EXPERIMENT_ID \
+  --source-sha SOURCE_COMMIT_SHA \
+  --config-sha256 CONFIG_SHA256 \
+  --dataset-id DATASET_ID \
+  --tokenizer-sha256 TOKENIZER_SHA256
+```
+
+Eleven additional standard-library tests use only temporary synthetic data. They
+cover publish/restore, immutable repeat operations, interrupted publish and
+restore continuation, stale scratch cleanup, corruption rejection, non-
+overwrite behavior, exact-identity cleanup approval, private permissions,
+and both CLI commands. Combined with the 17 manifest tests, all 28 local tests
+pass. No project checkpoint or trained weight was used.
+
+The earlier seventeen standard-library manifest tests use temporary synthetic files and verify
 deterministic manifest generation, synthetic copy verification, byte changes,
 missing/extra files, identity and digest mismatch, size and entry admission,
 physically bounded unbuffered reads during concurrent file growth, nonblocking
@@ -173,15 +242,18 @@ the proposed project defaults, not an active remote lifecycle policy.
 ## Remaining owner action and limits
 
 Off-host recovery remains blocked until the owner selects an existing private
-destination or authorizes a provider setup, confirms access controls and
-retention, and approves any associated billing/egress. After that, a bounded
-non-training transfer exercise must verify upload, interruption, digest
-comparison, restore, checkpoint inspection, resume, and cleanup. Until this
+POSIX-compatible destination, confirms access controls and retention, and
+approves its mount/provider setup and any associated billing/egress. The owner
+must confirm support for advisory locking, fsync, and atomic rename or authorize
+a separate provider adapter. Then a bounded non-training transfer exercise
+must verify upload, interruption recovery, digest comparison, restore,
+checkpoint inspection, resume, and approved cleanup. Until this external
 exercise passes, do not claim private remote checkpoint persistence or
 detached-runtime recovery.
 
-The exact pending owner decision is: name the existing private destination
-and scope, approve its access controls and retention window, and authorize one
-bounded synthetic-artifact upload/download/interruption/cleanup exercise. If
-the destination needs a new account, permissions, project, credentials, or
-paid services, those setup actions require their own explicit authorization.
+The exact pending owner decision is: name the private destination and its
+POSIX mount/provider, confirm locking/fsync/atomic-rename support, approve its
+access controls and retention window, and authorize one bounded
+synthetic-artifact upload/download/interruption/cleanup exercise. If the
+destination needs a new account, permissions, project, credentials, or paid
+services, those setup actions require their own explicit authorization.

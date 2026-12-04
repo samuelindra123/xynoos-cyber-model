@@ -52,7 +52,7 @@ the stated inclusive byte limits.
 | IDEN | 12 | tokenizer artifact SHA-256 | 32 bytes |
 | IDEN | 13 | vocabulary size | u32, exactly 292 |
 | IDEN | 14 | special-token registry SHA-256 | 32 bytes |
-| IDEN | 15 | canonical run configuration | exactly 125 bytes, `RUN1` structure below |
+| IDEN | 15 | canonical run configuration | `RUN1` version 1: 125 bytes; version 2: 165 bytes; version 3: 173 bytes |
 | IDEN | 16 | resource-policy identity SHA-256 | 32 bytes |
 | ARCH | 1 | vocabulary, width, layers, heads, FFN, context | 6 × u32 |
 | ARCH | 2 | parameter count | u64, exactly 914400 |
@@ -120,19 +120,27 @@ the same record prefix followed by first-moment values then second-moment
 values. Its exact element count is derived from the validated inventory.
 Values and moments must all be finite; second moments must be nonnegative.
 
-The 125-byte `RUN1` field is `version:u32=1`,
-`microbatches_per_update:u32`, then fourteen u64 values in order: maximum
-updates, consumed-token cap, supervised-token cap, cumulative-work cap,
-owned-memory cap, lineage active-runtime cap, per-attempt active-runtime cap,
-checkpoint interval, validation interval, data/tokenizer allowance, autograd
-byte cap, autograd value cap, autograd operation cap, and autograd work cap.
-It ends with `clip_enabled:u8` and `clip_threshold:f32`. All caps are positive,
-update count is at most 10000, data/tokenizer allowance is at most 64 MiB,
-owned memory is at most 128 MiB, clip flag is 0 or 1, and an enabled clip
-threshold is finite and positive. This field contains limits needed to validate
-a resume; its SHA-256 is the resource-policy identity. The canonical
-configuration digest in `IDEN` field 4 also binds the optimizer, schedule,
-model, source, data, tokenizer, and order identities.
+`RUN1` version 1 is 125 bytes: `version:u32=1`,
+`microbatches_per_update:u32`, fourteen u64 values in order (maximum updates,
+consumed-token cap, supervised-token cap, cumulative-work cap, owned-memory
+cap, lineage active-runtime cap, per-attempt active-runtime cap, checkpoint
+interval, validation interval, data/tokenizer allowance, autograd byte cap,
+autograd value cap, autograd operation cap, and autograd work cap), then
+`clip_enabled:u8` and `clip_threshold:f32`. Version 2 is 165 bytes and appends
+five u64 evaluation limits after the clip fields. Version 3 is 173 bytes and
+adds `max_process_attempts:u64` after the fourteen existing limit values and
+before the clip fields; it retains the version 2 evaluation limits. Version 1
+and version 2 checkpoints decode with the historical default of two process
+attempts. Version 3 binds the explicit limit into the checkpoint run identity.
+
+All caps are positive, update count is at most 10000, data/tokenizer allowance
+is at most 64 MiB, owned memory is at most 128 MiB, and process attempts are at
+most four at the engine layer. The default is two; an experiment may set a
+lower explicit cap. The clip flag is 0 or 1, and an enabled clip threshold is
+finite and positive. This field contains limits needed to validate a resume;
+its SHA-256 is the resource-policy identity. The canonical configuration
+digest in `IDEN` field 4 also binds the optimizer, schedule, model, source,
+data, tokenizer, and order identities.
 
 The writer streams sections through a reusable 64 KiB buffer while hashing.
 No complete checkpoint byte vector is created. The decoder first streams and

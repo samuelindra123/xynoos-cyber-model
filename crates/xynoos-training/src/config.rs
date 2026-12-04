@@ -12,8 +12,10 @@ use crate::provenance::{SOURCE_REPOSITORY_ID, SourceIdentity};
 use crate::{EvaluationLimits, LinearWarmupDecay, Result, TrainingError, TrainingMemoryPlan};
 
 pub const MODEL_ID: &str = "xynoos-cyber-0.1";
-/// Hard maximum for one initial run process and one recovery process.
-pub const MAX_PROCESS_ATTEMPTS: u64 = 2;
+/// Default for bounded runs: one initial process and one recovery process.
+pub const DEFAULT_MAX_PROCESS_ATTEMPTS: u64 = 2;
+/// Engine ceiling for explicit bounded recovery controls.
+pub const MAX_PROCESS_ATTEMPTS: u64 = 4;
 const SPECIAL_REGISTRY: &[u8] = b"XYNOOS-SPECIALS-V1|BOS=256|EOS=257|PAD=258|DOC_SEP=259";
 const MIB: usize = 1024 * 1024;
 
@@ -72,7 +74,7 @@ impl RunLimits {
             consumed_tokens,
             supervised_tokens,
             cumulative_work,
-            max_process_attempts: MAX_PROCESS_ATTEMPTS,
+            max_process_attempts: DEFAULT_MAX_PROCESS_ATTEMPTS,
             owned_memory_bytes,
             max_runtime,
             max_attempt_runtime,
@@ -134,6 +136,48 @@ impl RunLimits {
             self.max_runtime,
         )
         .map_err(TrainingError::Autograd)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_limits() -> RunLimits {
+        RunLimits::new(
+            1,
+            2,
+            32,
+            32,
+            2_000_000_000,
+            ResourceLimits::MAX_BYTES,
+            Duration::from_secs(180),
+            Duration::from_secs(90),
+            1,
+            2,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn process_attempt_default_is_two_and_explicit_engine_ceiling_is_four() {
+        let defaults = run_limits();
+        assert_eq!(
+            defaults.max_process_attempts(),
+            DEFAULT_MAX_PROCESS_ATTEMPTS
+        );
+        assert_eq!(
+            defaults
+                .with_max_process_attempts(MAX_PROCESS_ATTEMPTS)
+                .unwrap()
+                .max_process_attempts(),
+            MAX_PROCESS_ATTEMPTS
+        );
+        assert!(
+            defaults
+                .with_max_process_attempts(MAX_PROCESS_ATTEMPTS + 1)
+                .is_err()
+        );
     }
 }
 

@@ -741,12 +741,12 @@ impl StreamWriter<BufWriter<File>> {
     }
 }
 
-fn run_config_bytes(config: TrainingConfig) -> [u8; 165] {
+fn run_config_bytes(config: TrainingConfig) -> [u8; 173] {
     let limits = config.limits();
     let memory = config.memory();
     let autograd = config.autograd_limits();
     let evaluation = config.validation_limits();
-    let mut bytes = [0_u8; 165];
+    let mut bytes = [0_u8; 173];
     let mut cursor = 0;
     macro_rules! put_u32 {
         ($value:expr) => {{
@@ -760,7 +760,7 @@ fn run_config_bytes(config: TrainingConfig) -> [u8; 165] {
             cursor += 8;
         }};
     }
-    put_u32!(2);
+    put_u32!(3);
     put_u32!(limits.microbatches_per_update());
     for value in [
         limits.max_updates(),
@@ -780,6 +780,7 @@ fn run_config_bytes(config: TrainingConfig) -> [u8; 165] {
     ] {
         put_u64!(value);
     }
+    put_u64!(limits.max_process_attempts());
     match config.gradient_clip() {
         Some(value) => {
             bytes[cursor] = 1;
@@ -1100,7 +1101,7 @@ fn field_length_valid(section: usize, id: u16, length: u64) -> bool {
         return length == exact;
     }
     match (section, id) {
-        (0, 15) => (125..=165).contains(&length),
+        (0, 15) => (125..=173).contains(&length),
         (0, 5) | (0, 10) => (1..=128).contains(&length),
         (0, 11) => (1..=32).contains(&length),
         (1, 6) => length <= 4096,
@@ -1343,7 +1344,7 @@ fn decode_identity<R: Read>(r: &mut DecodeReader<R>) -> Result<IdentityFields> {
             .map_err(|_| TrainingError::Checkpoint("vocab"))?,
     );
     let special_digest = array32(r.small_after_field(14, 32)?)?;
-    let run = r.small_after_field(15, 165)?;
+    let run = r.small_after_field(15, 173)?;
     let policy = array32(r.small_after_field(16, 32)?)?;
     let expected: [u8; 32] = Sha256::digest(&run).into();
     if policy != expected || r.position != end {
@@ -1804,17 +1805,19 @@ fn parse_run_config(bytes: &[u8]) -> Result<RunSettings> {
         u64::from_le_bytes(b[i..i + 8].try_into().expect("fixed RUN1 field"))
     }
     let version = get_u32(bytes, 0);
-    if !matches!((version, bytes.len()), (1, 125) | (2, 165)) {
+    if !matches!((version, bytes.len()), (1, 125) | (2, 165) | (3, 173)) {
         return Err(TrainingError::Checkpoint("run_config_version"));
     }
     let micro =
         usize::try_from(get_u32(bytes, 4)).map_err(|_| TrainingError::ArithmeticOverflow)?;
-    let mut values = [0_u64; 14];
-    for (index, value) in values.iter_mut().enumerate() {
+    let values_count = if version == 3 { 15 } else { 14 };
+    let mut values = [0_u64; 15];
+    for (index, value) in values.iter_mut().take(values_count).enumerate() {
         *value = get_u64(bytes, 8 + index * 8);
     }
-    let flag = bytes[120];
-    let clip_value = f32::from_bits(get_u32(bytes, 121));
+    let clip_offset = 8 + values_count * 8;
+    let flag = bytes[clip_offset];
+    let clip_value = f32::from_bits(get_u32(bytes, clip_offset + 1));
     let clip = match flag {
         0 if clip_value.to_bits() == 0 => None,
         1 if clip_value.is_finite() && clip_value > 0.0 => Some(clip_value),
@@ -1831,7 +1834,12 @@ fn parse_run_config(bytes: &[u8]) -> Result<RunSettings> {
         std::time::Duration::from_nanos(values[6]),
         values[7],
         values[8],
-    )?;
+    )?
+    .with_max_process_attempts(if version == 3 {
+        values[14]
+    } else {
+        crate::config::DEFAULT_MAX_PROCESS_ATTEMPTS
+    })?;
     let data = usize::try_from(values[9]).map_err(|_| TrainingError::ArithmeticOverflow)?;
     let memory = crate::TrainingMemoryPlan::candidate(data, limits.owned_memory_bytes())?;
     let autograd_bytes =
@@ -1850,12 +1858,15 @@ fn parse_run_config(bytes: &[u8]) -> Result<RunSettings> {
     let validation = if version == 1 {
         crate::EvaluationLimits::default_for_source(limits.owned_memory_bytes())
     } else {
+        let evaluation_offset = if version == 3 { 133 } else { 125 };
         crate::EvaluationLimits::new(
-            get_u64(bytes, 125),
-            get_u64(bytes, 133),
-            get_u64(bytes, 141),
-            usize::try_from(get_u64(bytes, 149)).map_err(|_| TrainingError::ArithmeticOverflow)?,
-            usize::try_from(get_u64(bytes, 157)).map_err(|_| TrainingError::ArithmeticOverflow)?,
+            get_u64(bytes, evaluation_offset),
+            get_u64(bytes, evaluation_offset + 8),
+            get_u64(bytes, evaluation_offset + 16),
+            usize::try_from(get_u64(bytes, evaluation_offset + 24))
+                .map_err(|_| TrainingError::ArithmeticOverflow)?,
+            usize::try_from(get_u64(bytes, evaluation_offset + 32))
+                .map_err(|_| TrainingError::ArithmeticOverflow)?,
         )?
     };
     Ok(RunSettings {
@@ -2081,6 +2092,10 @@ mod tests {
     }
 
     fn config() -> TrainingConfig {
+        config_with_process_attempts(crate::config::DEFAULT_MAX_PROCESS_ATTEMPTS)
+    }
+
+    fn config_with_process_attempts(max_process_attempts: u64) -> TrainingConfig {
         let limits = RunLimits::new(
             1,
             2,
@@ -2093,6 +2108,8 @@ mod tests {
             1,
             1,
         )
+        .unwrap()
+        .with_max_process_attempts(max_process_attempts)
         .unwrap();
         TrainingConfig::new(
             AdamWConfig::new(0.9, 0.999, 1e-8, 0.01).unwrap(),
@@ -2197,7 +2214,7 @@ mod tests {
     fn streams_round_trip_and_reject_corruption_without_mutating_a_model() {
         let tokenizer = tokenizer();
         let identity = identity(&tokenizer);
-        let default_config = config();
+        let default_config = config_with_process_attempts(crate::config::MAX_PROCESS_ATTEMPTS);
         let config = default_config
             .with_validation_limits(
                 crate::EvaluationLimits::new(2, 4_096, 200_000_000, 32 << 20, 128).unwrap(),
@@ -2219,18 +2236,30 @@ mod tests {
         assert!(publication.durable);
         let loaded = CheckpointCodec::load(&path, &identity, config, &tokenizer).unwrap();
         assert_eq!(loaded.config, config);
+        assert_eq!(loaded.config.limits().max_process_attempts(), 4);
         assert_eq!(
             loaded.config.validation_limits(),
             crate::EvaluationLimits::new(2, 4_096, 200_000_000, 32 << 20, 128).unwrap()
         );
-        let mut legacy_run_config = run_config_bytes(default_config);
+        let current_run_config = run_config_bytes(default_config);
+        let mut legacy_run_config = [0_u8; 125];
+        legacy_run_config[..120].copy_from_slice(&current_run_config[..120]);
+        legacy_run_config[120..].copy_from_slice(&current_run_config[128..133]);
         legacy_run_config[..4].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(
-            parse_run_config(&legacy_run_config[..125])
-                .unwrap()
-                .validation,
+            parse_run_config(&legacy_run_config).unwrap().validation,
             crate::EvaluationLimits::default()
         );
+        let mut legacy_v2 = [0_u8; 165];
+        legacy_v2[..120].copy_from_slice(&current_run_config[..120]);
+        legacy_v2[120..].copy_from_slice(&current_run_config[128..]);
+        legacy_v2[..4].copy_from_slice(&2_u32.to_le_bytes());
+        let parsed_v2 = parse_run_config(&legacy_v2).unwrap();
+        assert_eq!(
+            parsed_v2.limits.max_process_attempts(),
+            crate::config::DEFAULT_MAX_PROCESS_ATTEMPTS
+        );
+        assert_eq!(parsed_v2.validation, default_config.validation_limits());
         assert_eq!(loaded.optimizer_step, 0);
         assert_eq!(loaded.cursor, 0);
         assert_eq!(loaded.digest, publication.sha256);
