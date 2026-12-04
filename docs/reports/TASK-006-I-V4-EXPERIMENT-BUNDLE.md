@@ -95,7 +95,10 @@ verify that the configuration revision descends from the source revision.
   leaving `898,279,604`; another `1,200,065,952` validation replay therefore
   fails closed. The runtime journal separately enforces at most two process
   attempts. These resource policy changes remain provisional and require
-  explicit owner approval before activation or dispatch.
+  explicit owner approval before activation or dispatch. Objective A CLI
+  `run`/`resume` also requires `--approve-resource-policy` and
+  `--authorize-training-run`; the workflow passes both only after its separate
+  approval and dispatch inputs are true.
 - Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
   memory peak, and checkpoint publication measurements remain pending.
 
@@ -141,7 +144,8 @@ reviewed workflow change implements and verifies that path.
 The workflow's 10-minute job timeout and 240-second process wrapper are
 outer bounds; the configuration's 180/90-second runtime limits govern the
 training lineage. The workflow requires a separate `approve_resource_policy`
-input in addition to run-specific training authorization. GitHub Actions
+input in addition to run-specific training authorization. The CLI execution
+  command receives both explicit approval flags only after those inputs pass. GitHub Actions
 cancellation and the workflow's TERM path
 have not been exercised with private persistence, so survival and artifact
 retention after cancellation are not established. Any restored checkpoint

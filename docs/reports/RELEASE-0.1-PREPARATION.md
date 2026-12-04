@@ -64,7 +64,7 @@ uncreated. It does not assert capability or publication.
   approved persistence destination and tested restore path exist.
 - Explicit authorization for the exact accepted source, immutable run bundle,
   provider, and training dispatch; explicit approval of the provisional
-  resource policy is recorded separately through `approve_resource_policy`.
+  resource policy is recorded separately through `approve_resource_policy`; the native Objective A `run`/`resume` commands require both explicit policy and run-authorization flags.
 - A genuine completed run that meets every frozen learning and resource
   criterion, followed by trained-weight native inference qualification.
 - Artifact checksum, data provenance and rights review, weight-license

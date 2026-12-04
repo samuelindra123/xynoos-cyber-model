@@ -309,7 +309,7 @@ jobs:
           TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT"
+          timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT" --approve-resource-policy --authorize-training-run
 
       - name: Verify runtime artifacts and produce integrity manifest
         id: artifacts

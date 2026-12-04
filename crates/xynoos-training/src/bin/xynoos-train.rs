@@ -30,6 +30,8 @@ const CONFIG_MAX: usize = 16 * 1024;
 const FIT_RECORD_MAX: usize = 16 * 1024;
 const SIDECAR: &str = "experiment.json";
 const PROCESS_PID: &str = "process.pid";
+const OBJECTIVE_A_V4_DATASET_ID: &str =
+    "c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523";
 const MODEL_T: usize = 32;
 const INFERENCE_CLI_METADATA_BOUND: usize = 64 * 1024;
 
@@ -76,6 +78,8 @@ struct Args {
     config: Option<PathBuf>,
     root: PathBuf,
     detached: bool,
+    approve_resource_policy: bool,
+    authorize_training_run: bool,
     generate: Option<GenerateArgs>,
     score_validation: Option<ScoreValidationArgs>,
 }
@@ -358,6 +362,13 @@ fn dispatch(args: Args) -> Result<(), i32> {
                 .as_deref()
                 .ok_or_else(|| report("--config is required for this command".to_owned()))?;
             let mut prepared = prepare(config_path).map_err(report)?;
+            validate_program_work_authorization(
+                args.command,
+                prepared.program_work.is_some(),
+                args.approve_resource_policy,
+                args.authorize_training_run,
+            )
+            .map_err(report)?;
             check_root_state(&args.root, &prepared, args.command).map_err(report)?;
             if matches!(args.command, CommandKind::Run | CommandKind::Resume)
                 && live_run_lock(&args.root).map_err(report)?
@@ -759,6 +770,8 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
     let mut config = None;
     let mut root = None;
     let mut detached = false;
+    let mut approve_resource_policy = false;
+    let mut authorize_training_run = false;
     let mut prompt = None;
     let mut max_tokens = None;
     let mut seed = None;
@@ -790,6 +803,18 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                 if !detached && matches!(command, CommandKind::Run | CommandKind::Resume) =>
             {
                 detached = true;
+            }
+            "--approve-resource-policy"
+                if !approve_resource_policy
+                    && matches!(command, CommandKind::Run | CommandKind::Resume) =>
+            {
+                approve_resource_policy = true;
+            }
+            "--authorize-training-run"
+                if !authorize_training_run
+                    && matches!(command, CommandKind::Run | CommandKind::Resume) =>
+            {
+                authorize_training_run = true;
             }
             "--prompt" if command == CommandKind::Generate && prompt.is_none() => {
                 index += 1;
@@ -1019,6 +1044,8 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         config,
         root,
         detached,
+        approve_resource_policy,
+        authorize_training_run,
         generate,
         score_validation,
     })
@@ -1046,6 +1073,31 @@ fn is_help_request(args: &[String]) -> bool {
         }
         _ => false,
     }
+}
+
+fn validate_program_work_authorization(
+    command: CommandKind,
+    has_program_work: bool,
+    approve_resource_policy: bool,
+    authorize_training_run: bool,
+) -> CliResult<()> {
+    if !has_program_work || !matches!(command, CommandKind::Run | CommandKind::Resume) {
+        return Ok(());
+    }
+    if !approve_resource_policy {
+        return Err("Objective A program-work runs require --approve-resource-policy".into());
+    }
+    if !authorize_training_run {
+        return Err("Objective A program-work runs require --authorize-training-run".into());
+    }
+    Ok(())
+}
+
+fn require_program_work_for_dataset(dataset_id: &str, has_program_work: bool) -> CliResult<()> {
+    if dataset_id == OBJECTIVE_A_V4_DATASET_ID && !has_program_work {
+        return Err("Objective A v4 requires its immutable program_work envelope".into());
+    }
+    Ok(())
 }
 
 fn remaining_runtime(started: std::time::Instant, limit: Duration) -> CliResult<Duration> {
@@ -1285,6 +1337,7 @@ fn prepare(config_path: &Path) -> CliResult<Prepared> {
     .map_err(|error| format!("process attempt limit: {error:?}"))?;
     let program_work =
         parse_program_work_budget(top.get("program_work"), run_limits.cumulative_work())?;
+    require_program_work_for_dataset(string_value(top, "dataset_id")?, program_work.is_some())?;
     let autograd_obj = object(
         required(top, "autograd")?,
         &["bytes", "values", "operations", "work"],
@@ -1737,6 +1790,14 @@ fn detach(args: &Args, config: &Path, experiment_id: &str) -> Result<(), i32> {
         .arg(config)
         .arg("--artifact-root")
         .arg(&args.root)
+        .args(
+            args.approve_resource_policy
+                .then_some("--approve-resource-policy"),
+        )
+        .args(
+            args.authorize_training_run
+                .then_some("--authorize-training-run"),
+        )
         .env("XYNOOS_TRAIN_DETACHED_CHILD", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
@@ -3014,7 +3075,7 @@ fn report(error: impl std::fmt::Display) -> i32 {
 
 fn print_help() {
     eprintln!(
-        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate|score-validation> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]\n  score-validation: --config IMMUTABLE.json --checkpoint-sha256 HEX --tokenizer-sha256 HEX --task-index-sha256 HEX [--work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
+        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate|score-validation> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--approve-resource-policy --authorize-training-run] [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]\n  score-validation: --config IMMUTABLE.json --checkpoint-sha256 HEX --tokenizer-sha256 HEX --task-index-sha256 HEX [--work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
     );
 }
 
@@ -3025,6 +3086,41 @@ mod tests {
     use xynoos_tokenizer::SpecialToken;
     use xynoos_training::{CheckpointCounters, CheckpointSnapshot};
     use xynoos_transformer::{Config, Transformer};
+
+    #[test]
+    fn objective_a_workflow_runs_require_separate_policy_and_run_authorization() {
+        assert!(require_program_work_for_dataset(OBJECTIVE_A_V4_DATASET_ID, false).is_err());
+        assert!(require_program_work_for_dataset(OBJECTIVE_A_V4_DATASET_ID, true).is_ok());
+        assert!(require_program_work_for_dataset("other-dataset", false).is_ok());
+        assert!(
+            validate_program_work_authorization(CommandKind::Run, true, false, false)
+                .unwrap_err()
+                .contains("--approve-resource-policy")
+        );
+        assert!(
+            validate_program_work_authorization(CommandKind::Resume, true, true, false)
+                .unwrap_err()
+                .contains("--authorize-training-run")
+        );
+        assert!(validate_program_work_authorization(CommandKind::Run, true, true, true).is_ok());
+        assert!(
+            validate_program_work_authorization(CommandKind::Validate, true, false, false).is_ok()
+        );
+        assert!(validate_program_work_authorization(CommandKind::Run, false, false, false).is_ok());
+
+        let parsed = parse_args(vec![
+            "run".into(),
+            "--config".into(),
+            "config.json".into(),
+            "--artifact-root".into(),
+            "/tmp/xynoos-auth-test".into(),
+            "--approve-resource-policy".into(),
+            "--authorize-training-run".into(),
+        ])
+        .unwrap();
+        assert!(parsed.approve_resource_policy);
+        assert!(parsed.authorize_training_run);
+    }
 
     struct Scratch(PathBuf);
 
