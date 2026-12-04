@@ -2,14 +2,14 @@
 
 **Updated:** 2026-12-05
 
-**Disposition:** STATE D preparation is complete for the authorized candidate work. Exact-head Foundation CI and independent review remain open. Resource-policy adoption, merge, off-host persistence, qualification runs, training dispatch, and publication still require owner decisions. No Objective A v4 optimizer update or training dispatch has occurred.
+**Disposition:** STATE D candidate preparation is complete for the authorized work. Exact-head Foundation CI is green at the latest recorded candidate head; independent review and owner acceptance remain open. Resource-policy adoption, merge, off-host persistence, qualification runs, training dispatch, and publication still require owner decisions. No Objective A v4 optimizer update or training dispatch has occurred.
 
 ## Repository and candidate
 
 - Accepted `main`: `32eca2b900c4f7a88294f7a24a5dfae0604ae798`.
 - Canonical checkout branch: `integration/task-006-007-acceptance-candidate`; source implementation commit: `cfd33e14f1d3816cc8f931a3f611e89706e66dce`. PR #36 records the current candidate head.
 - PR [#36](https://github.com/samuelindra123/xynoos-cyber-model/pull/36) is open and draft. It incorporates merged candidate PR #37; neither is merged into `main`.
-- Exact-head Foundation CI [run 47402400991](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47402400991) passed at `9bd09ffeced3bee3eeddf5e0f4efcf7c195771e1`, including YAML syntax, all 220 debug and 220 release Rust checks, and the admission gate. Run [47396931569](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47396931569) previously exposed a stale 216-check assertion, corrected to 220; [47389080629](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47389080629) exposed the TASK 006-K control's process cap, corrected with an explicit four-process test control. This state refresh requires a new exact-head CI run; Objective A remains capped at two.
+- Exact-head Foundation CI [run 47403714182](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47403714182) passed at `8640f866b6c15a654d2d3e222ef3459fef989b0a`, including YAML syntax, all 220 debug and 220 release Rust checks, and the admission gate. Run [47396931569](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47396931569) previously exposed a stale 216-check assertion, corrected to 220; [47389080629](https://github.com/samuelindra123/xynoos-cyber-model/actions/runs/47389080629) exposed the TASK 006-K control's process cap, corrected with an explicit four-process test control. PR #36 records any newer head and its exact-head check; verify both before acceptance. Objective A remains capped at two.
 - New resource-admission and transfer code still lacks a separate independent review. No independent review is claimed for the current candidate head.
 
 ## Completed engineering and evidence
@@ -34,7 +34,7 @@
 
 ## Next executable operation
 
-Push the machine-checkable admission record, validator, and updated reports to PR #36, then follow exact-head Foundation CI. If CI fails, inspect the failed job, fix the specific defect, run focused regressions, and push a corrected head. After CI passes, preserve PR #36 as a draft until independent review and owner acceptance. Continue only nondependent work while owner decisions remain open.
+Keep PR #36 in draft. The next technical action is a separate independent review of the resource-admission, checkpoint process-cap, and private-store transfer changes. Address any review findings with focused checks and exact-head Foundation CI. After review, current-head CI, and owner acceptance pass, only then continue to the approved resource-policy and private-persistence gates. No qualification or training execution is currently authorized.
 
 ## Consolidated owner decisions
 
