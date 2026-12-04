@@ -178,6 +178,7 @@ jobs:
               "consumed_tokens": (limits["consumed_tokens"], 768),
               "supervised_tokens": (limits["supervised_tokens"], 768),
               "cumulative_work": (limits["cumulative_work"], 8_000_000_000),
+              "max_process_attempts": (limits["max_process_attempts"], 2),
               "owned_memory_bytes": (limits["owned_memory_bytes"], 64 * 1024 * 1024),
               "data_allowance_bytes": (memory["data_allowance_bytes"], 4 * 1024 * 1024),
               "autograd.bytes": (autograd["bytes"], 64 * 1024 * 1024),
@@ -191,6 +192,10 @@ jobs:
                   raise SystemExit(f"{name} must be positive and no greater than {maximum}")
           if limits["max_updates"] < schedule["total_updates"]:
               raise SystemExit("max_updates must allow the complete schedule and any bounded retry")
+          if limits["max_updates"] > schedule["total_updates"] + 1:
+              raise SystemExit("max_updates may allow at most one failed optimizer update")
+          if limits["max_process_attempts"] != 2:
+              raise SystemExit("the first-learning protocol allows one initial process and one recovery process")
           if limits["checkpoint_every_updates"] > schedule["total_updates"]:
               raise SystemExit("checkpoint cadence may not exceed the update schedule")
           if limits["validation_every_updates"] != schedule["total_updates"]:
@@ -199,6 +204,50 @@ jobs:
               raise SystemExit("supervised_tokens may not exceed consumed_tokens")
           if os.environ["RUN_AUTHORIZED"] not in ("true", "false"):
               raise SystemExit("invalid authorization input")
+          program = config.get("program_work")
+          program_fields = (
+              "ceiling",
+              "lineage_ceiling",
+              "state_present_recovery_work",
+              "state_absent_recovery_work",
+              "second_recovery_work",
+              "initialization_work",
+              "baseline_work_ceiling",
+              "scorer_work_ceiling",
+          )
+          if not isinstance(program, dict) or set(program) != set(program_fields):
+              raise SystemExit("program_work must contain the complete immutable work envelope")
+          for name in program_fields:
+              value = program[name]
+              if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                  raise SystemExit(f"program_work.{name} must be a positive integer")
+          if program["ceiling"] > 10_000_000_000:
+              raise SystemExit("program work ceiling exceeds the proposed 10B envelope")
+          if program["lineage_ceiling"] != limits["cumulative_work"]:
+              raise SystemExit("program and lineage work ceilings must match the run configuration")
+          if not (
+              program["state_present_recovery_work"]
+              <= program["state_absent_recovery_work"]
+              <= program["lineage_ceiling"]
+          ):
+              raise SystemExit("single-recovery work requirement exceeds the lineage ceiling")
+          if program["state_absent_recovery_work"] + program["second_recovery_work"] <= program["lineage_ceiling"]:
+              raise SystemExit("the lineage ceiling must fail closed after its one recovery allowance")
+          phase_ceiling = (
+              program["initialization_work"]
+              + program["baseline_work_ceiling"]
+              + program["scorer_work_ceiling"]
+          )
+          maximum_admitted_program_work = program["lineage_ceiling"] + phase_ceiling
+          required_recovery_program_work = program["state_absent_recovery_work"] + phase_ceiling
+          if maximum_admitted_program_work > program["ceiling"] or required_recovery_program_work > program["ceiling"]:
+              raise SystemExit("aggregate program work exceeds its immutable ceiling")
+          print(
+              "Program work envelope: "
+              f"required recovery={required_recovery_program_work}; "
+              f"maximum admitted={maximum_admitted_program_work}; "
+              f"ceiling={program['ceiling']}"
+          )
           env_file = Path(os.environ["GITHUB_ENV"])
           with env_file.open("a", encoding="utf-8") as output:
               output.write(f"CONFIG_ABS={config_path}\n")
@@ -371,6 +420,14 @@ jobs:
               limits = config_data["limits"]
               if final.get("stop_reason") != "schedule_complete" or final["counters"].get("completed_updates") != expected_updates:
                   required_missing.append("complete-schedule-final-report")
+              process_attempts = final.get("process_attempts")
+              if (
+                  not isinstance(process_attempts, int)
+                  or isinstance(process_attempts, bool)
+                  or process_attempts < 1
+                  or process_attempts > limits["max_process_attempts"]
+              ):
+                  required_missing.append("training-resource-cap-process_attempts")
               counters = final.get("counters", {})
               bounded_counters = (
                   ("cumulative_work", limits["cumulative_work"]),
