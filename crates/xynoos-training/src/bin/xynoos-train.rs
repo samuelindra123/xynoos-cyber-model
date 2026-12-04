@@ -108,6 +108,8 @@ struct ProgramWorkBudget {
     scorer_ceiling: u64,
 }
 
+const MAX_PROGRAM_WORK: u64 = 10_000_000_000;
+
 impl ProgramWorkBudget {
     fn phase_ceilings(self) -> CliResult<u64> {
         self.initialization
@@ -130,6 +132,7 @@ impl ProgramWorkBudget {
 
     fn validate(self, run_lineage_ceiling: u64) -> CliResult<()> {
         if self.ceiling == 0
+            || self.ceiling > MAX_PROGRAM_WORK
             || self.lineage_ceiling != run_lineage_ceiling
             || self.state_present_recovery == 0
             || self.state_absent_recovery < self.state_present_recovery
@@ -3081,6 +3084,10 @@ mod tests {
         let mut aggregate_overflow = budget;
         aggregate_overflow.ceiling = 9_000_000_000;
         assert!(aggregate_overflow.validate(8_000_000_000).is_err());
+
+        let mut exceeds_program_envelope = budget;
+        exceeds_program_envelope.ceiling = MAX_PROGRAM_WORK + 1;
+        assert!(exceeds_program_envelope.validate(8_000_000_000).is_err());
     }
 
     #[test]
