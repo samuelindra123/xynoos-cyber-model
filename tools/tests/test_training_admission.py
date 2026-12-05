@@ -196,7 +196,7 @@ class TrainingAdmissionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("per-run program-work cap", result.stderr)
 
-    def test_test_fixture_references_are_rejected_by_production_cli(self):
+    def test_fixture_and_empty_typed_references_are_rejected_by_production_cli(self):
         record = _record()
         record["conditions"]["aggregate_experiment_budget_approved"][
             "evidence_ref"
@@ -204,7 +204,16 @@ class TrainingAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             result = self._run(self._write(temporary, record))
         self.assertEqual(result.returncode, 1)
-        self.assertIn("requires a typed evidence reference", result.stderr)
+        self.assertIn("typed, nonempty evidence reference", result.stderr)
+
+        record = _record()
+        record["conditions"]["aggregate_experiment_budget_approved"][
+            "evidence_ref"
+        ] = "owner-instruction:"
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self._run(self._write(temporary, record))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("typed, nonempty evidence reference", result.stderr)
 
 
 if __name__ == "__main__":

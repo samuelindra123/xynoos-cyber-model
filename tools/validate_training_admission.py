@@ -79,6 +79,14 @@ EVIDENCE_PREFIXES = (
     "repository:",
     "review-session:",
 )
+OWNER_INSTRUCTION_REF = re.compile(
+    r"\d{4}-\d{2}-\d{2}#section-\d+(?:\.[A-Z])?(?:-\d+(?:\.[A-Z])?)?\Z"
+)
+GITHUB_ACTION_REF = re.compile(r"\d+#head_sha=[0-9a-f]{40}\Z")
+SHA256_REF = re.compile(r"(?:sha256|manifest_sha256|recovery_sha256)=[0-9a-f]{64}\Z")
+PRIVATE_DESTINATION_REF = re.compile(r"destination=[A-Za-z0-9._:/-]+\Z")
+HUMAN_REVIEW_REF = re.compile(r"[A-Za-z0-9._/-]+#verdict=PASS\Z")
+REVIEW_SESSION_REF = re.compile(r"[A-Za-z0-9._/-]+#verdict=PASS\Z")
 QUALIFICATION_CONDITIONS = REQUIRED_CONDITIONS - {
     "first_training_dispatch_authorized",
     "three_workload_qualifications_passed",
@@ -163,6 +171,43 @@ def _repository_directory(relative_path, *, base=REPOSITORY_ROOT):
 def _expect(condition, message):
     if not condition:
         raise AdmissionRecordError(message)
+
+
+def _valid_evidence_reference(reference, *, allow_test_evidence):
+    if allow_test_evidence and reference.startswith("test-fixture:"):
+        suffix = reference[len("test-fixture:") :]
+        return bool(suffix) and not any(character.isspace() for character in suffix)
+    if reference.startswith("pending:"):
+        suffix = reference[len("pending:") :]
+        return bool(suffix) and not any(character.isspace() for character in suffix)
+    for prefix in EVIDENCE_PREFIXES:
+        if not reference.startswith(prefix):
+            continue
+        suffix = reference[len(prefix) :]
+        if not suffix or any(character.isspace() for character in suffix):
+            return False
+        if prefix == "owner-instruction:":
+            return OWNER_INSTRUCTION_REF.fullmatch(suffix) is not None
+        if prefix == "github-actions:":
+            return GITHUB_ACTION_REF.fullmatch(suffix) is not None
+        if prefix == "private-store:":
+            return (
+                SHA256_REF.fullmatch(suffix) is not None
+                or PRIVATE_DESTINATION_REF.fullmatch(suffix) is not None
+            )
+        if prefix in {"human-review:", "review-session:"}:
+            pattern = HUMAN_REVIEW_REF if prefix == "human-review:" else REVIEW_SESSION_REF
+            return pattern.fullmatch(suffix) is not None
+        if prefix == "repository:":
+            path, separator, digest = suffix.partition("#")
+            relative = Path(path)
+            return (
+                not relative.is_absolute()
+                and bool(relative.parts)
+                and ".." not in relative.parts
+                and (not separator or re.fullmatch(r"sha256=[0-9a-f]{64}", digest) is not None)
+            )
+    return False
 
 
 def verify_record(record_path, phase="status", *, allow_test_evidence=False):
@@ -299,19 +344,12 @@ def verify_record(record_path, phase="status", *, allow_test_evidence=False):
         _expect(isinstance(value["evidence"], str) and bool(value["evidence"].strip()), f"condition {name} requires evidence or a pending reason")
         evidence_ref = value["evidence_ref"]
         _expect(isinstance(evidence_ref, str) and bool(evidence_ref.strip()), f"condition {name} requires an evidence reference")
-        if value["passed"]:
-            _expect(
-                evidence_ref.startswith(EVIDENCE_PREFIXES)
-                or (allow_test_evidence and evidence_ref.startswith("test-fixture:")),
-                f"passed condition {name} requires a typed evidence reference",
-            )
-        else:
-            _expect(
-                evidence_ref.startswith("pending:")
-                or evidence_ref.startswith(EVIDENCE_PREFIXES)
-                or (allow_test_evidence and evidence_ref.startswith("test-fixture:")),
-                f"pending condition {name} requires a typed pending reference",
-            )
+        _expect(
+            _valid_evidence_reference(
+                evidence_ref, allow_test_evidence=allow_test_evidence
+            ),
+            f"condition {name} requires a typed, nonempty evidence reference",
+        )
         if not value["passed"]:
             blocking.append(name)
 

@@ -410,10 +410,16 @@ fn dispatch(args: Args) -> Result<(), i32> {
                 validate_current_training_workflow_context(
                     run_slot,
                     &prepared.source_repository_id,
+                    &hex(&prepared.config_sha256),
                 )
                 .map_err(report)?;
-                validate_objective_a_admission_record(admission_record, &prepared, run_slot)
-                    .map_err(report)?;
+                validate_objective_a_admission_record(
+                    admission_record,
+                    config_path,
+                    &prepared,
+                    run_slot,
+                )
+                .map_err(report)?;
             } else if args.admission_record.is_some() || args.run_slot.is_some() {
                 return Err(report(
                     "--admission-record and --run-slot are reserved for Objective A v4".to_owned(),
@@ -1264,6 +1270,7 @@ fn validate_training_workflow_context(
 fn validate_current_training_workflow_context(
     run_slot: &str,
     repository_id: &str,
+    config_sha256: &str,
 ) -> CliResult<()> {
     let github_actions = env::var("GITHUB_ACTIONS").ok();
     let event_name = env::var("GITHUB_EVENT_NAME").ok();
@@ -1271,6 +1278,7 @@ fn validate_current_training_workflow_context(
     let workflow_ref = env::var("GITHUB_WORKFLOW_REF").ok();
     let run_attempt = env::var("GITHUB_RUN_ATTEMPT").ok();
     let run_id = env::var("GITHUB_RUN_ID").ok();
+    let head_sha = env::var("GITHUB_SHA").ok();
     let environment_slot = env::var("XYNOOS_RUN_SLOT").ok();
     validate_training_workflow_context(
         run_slot,
@@ -1282,7 +1290,102 @@ fn validate_current_training_workflow_context(
         run_attempt.as_deref(),
         run_id.as_deref(),
         environment_slot.as_deref(),
+    )?;
+    let run_id = run_id.ok_or("GitHub Actions run ID is unavailable")?;
+    let run_attempt = run_attempt
+        .ok_or("GitHub Actions run attempt is unavailable")?
+        .parse::<u64>()
+        .map_err(|_| "GitHub Actions run attempt is invalid")?;
+    let head_sha = head_sha.ok_or("GitHub Actions head SHA is unavailable")?;
+    let token = env::var("GH_TOKEN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("authenticated GitHub Actions token is unavailable")?;
+    let response = authenticated_workflow_run(repository_id, &run_id, &token)?;
+    validate_workflow_run_metadata(
+        &response,
+        repository_id,
+        &run_id,
+        run_attempt,
+        &head_sha,
+        run_slot,
+        config_sha256,
     )
+}
+
+fn authenticated_workflow_run(repository_id: &str, run_id: &str, token: &str) -> CliResult<Value> {
+    let endpoint = format!("repos/{repository_id}/actions/runs/{run_id}");
+    let mut child = Command::new("gh")
+        .args(["api", endpoint.as_str()])
+        .env("GH_TOKEN", token)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "could not start the GitHub CLI to verify the active workflow run")?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let output = child
+                    .wait_with_output()
+                    .map_err(|_| "could not read the GitHub Actions run identity")?;
+                if !status.success() || output.stdout.len() > 64 * 1024 {
+                    return Err(
+                        "GitHub API did not return a bounded active workflow identity".into(),
+                    );
+                }
+                return serde_json::from_slice(&output.stdout)
+                    .map_err(|_| "GitHub API returned an invalid workflow identity JSON".into());
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("GitHub API workflow identity lookup exceeded 10 seconds".into());
+            }
+            Err(_) => return Err("could not inspect the GitHub API identity process".into()),
+        }
+    }
+}
+
+fn validate_workflow_run_metadata(
+    run: &Value,
+    repository_id: &str,
+    run_id: &str,
+    run_attempt: u64,
+    head_sha: &str,
+    run_slot: &str,
+    config_sha256: &str,
+) -> CliResult<()> {
+    let expected_id = run_id
+        .parse::<u64>()
+        .map_err(|_| "GitHub Actions run ID is invalid")?;
+    let expected_title = format!("XYNOOS Objective A v4 {run_slot} {config_sha256}");
+    let repository_matches = run
+        .get("repository")
+        .and_then(Value::as_object)
+        .and_then(|repository| repository.get("full_name"))
+        .and_then(Value::as_str)
+        == Some(repository_id);
+    if run.get("id").and_then(Value::as_u64) != Some(expected_id)
+        || run.get("run_attempt").and_then(Value::as_u64) != Some(run_attempt)
+        || run_attempt != 1
+        || run.get("event").and_then(Value::as_str) != Some("workflow_dispatch")
+        || run.get("status").and_then(Value::as_str) != Some("in_progress")
+        || !run.get("conclusion").is_some_and(Value::is_null)
+        || run.get("head_branch").and_then(Value::as_str) != Some("main")
+        || run.get("head_sha").and_then(Value::as_str) != Some(head_sha)
+        || run.get("path").and_then(Value::as_str) != Some(".github/workflows/train-cpu.yml")
+        || run.get("display_title").and_then(Value::as_str) != Some(expected_title.as_str())
+        || !repository_matches
+    {
+        return Err(
+            "authenticated GitHub Actions run does not match this admitted training slot".into(),
+        );
+    }
+    Ok(())
 }
 
 fn require_admission_conditions(admission: &Value, run_slot: &str) -> CliResult<()> {
@@ -1374,11 +1477,23 @@ fn require_admission_conditions(admission: &Value, run_slot: &str) -> CliResult<
 
 fn validate_objective_a_admission_record(
     record_path: &Path,
+    config_path: &Path,
     prepared: &Prepared,
     run_slot: &str,
 ) -> CliResult<()> {
     let record_path = canonicalize_non_symlink(record_path)
         .map_err(|error| format!("admission record path: {error}"))?;
+    let config_path = canonicalize_non_symlink(config_path)
+        .map_err(|error| format!("configuration path: {error}"))?;
+    let config_root = config_path
+        .parent()
+        .ok_or("configuration path has no repository root")?;
+    let expected_record = config_root.join("docs/reports/TASK-006-U-TRAINING-ADMISSION.json");
+    if record_path != expected_record {
+        return Err(
+            "Objective A v4 admission must use the record beside its tracked configuration".into(),
+        );
+    }
     let metadata = fs::symlink_metadata(&record_path)
         .map_err(|error| format!("admission record metadata: {error}"))?;
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 1024 * 1024 {
@@ -1422,7 +1537,25 @@ fn validate_objective_a_admission_record(
             "training admission identity differs from the prepared Objective A v4 run".into(),
         );
     }
-    require_admission_conditions(&admission, run_slot)
+    require_admission_conditions(&admission, run_slot)?;
+    let validator = config_root.join("tools/validate_training_admission.py");
+    let phase = if run_slot == "first-training" {
+        "first-training"
+    } else {
+        "qualification"
+    };
+    let result = Command::new("python3")
+        .arg(validator)
+        .arg(record_path)
+        .args(["--phase", phase])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| "could not run the full Objective A v4 admission validator")?;
+    if !result.status.success() {
+        return Err("the full Objective A v4 admission validator rejected the record".into());
+    }
+    Ok(())
 }
 
 fn require_program_work_for_dataset(dataset_id: &str, has_program_work: bool) -> CliResult<()> {
@@ -3598,6 +3731,45 @@ mod tests {
                 Some("2"),
                 Some("123456789"),
                 Some("qualification-1"),
+            )
+            .is_err()
+        );
+
+        let config_sha = "a".repeat(64);
+        let head_sha = "b".repeat(40);
+        let workflow_run = json!({
+            "id": 123456789_u64,
+            "run_attempt": 1,
+            "event": "workflow_dispatch",
+            "status": "in_progress",
+            "conclusion": null,
+            "head_branch": "main",
+            "head_sha": head_sha,
+            "path": ".github/workflows/train-cpu.yml",
+            "display_title": format!("XYNOOS Objective A v4 qualification-1 {config_sha}"),
+            "repository": {"full_name": "samuelindra123/xynoos-cyber-model"}
+        });
+        assert!(
+            validate_workflow_run_metadata(
+                &workflow_run,
+                "samuelindra123/xynoos-cyber-model",
+                "123456789",
+                1,
+                &head_sha,
+                "qualification-1",
+                &config_sha,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_workflow_run_metadata(
+                &json!({}),
+                "samuelindra123/xynoos-cyber-model",
+                "123456789",
+                1,
+                &head_sha,
+                "qualification-1",
+                &config_sha,
             )
             .is_err()
         );

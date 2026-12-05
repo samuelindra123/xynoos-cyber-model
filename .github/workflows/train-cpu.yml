@@ -409,6 +409,7 @@ jobs:
         env:
           TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
           ADMISSION_RECORD_PATH: ${{ github.workspace }}/config-revision/docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+          GH_TOKEN: ${{ github.token }}
           XYNOOS_RUN_SLOT: ${{ inputs.run_slot }}
         run: |
           set -euo pipefail
