@@ -37,7 +37,13 @@ class TrainingAdmissionTests(unittest.TestCase):
         record = json.loads(RECORD_PATH.read_text(encoding="utf-8"))
         record["admission_status"] = "ready"
         record["accepted_source_sha"] = record["experiment"]["source_revision"]
+        record["observed"]["qualification_runs_attempted"] = 3
         record["observed"]["qualification_runs_completed"] = 3
+        record["observed"]["qualification_program_work_units"] = 30_000_000_000
+        record["observed"]["qualification_runtime_ns"] = 540_000_000_000
+        record["observed"]["qualification_optimizer_updates"] = 42
+        record["observed"]["qualification_checkpoints"] = 3
+        record["observed"]["objective_a_optimizer_updates"] = 42
         record["observed"]["private_external_transfer_events"] = 1
         record["private_storage"] = {
             "backup_rule": "synthetic fixture only",
@@ -74,6 +80,26 @@ class TrainingAdmissionTests(unittest.TestCase):
             result = self._run(path)
         self.assertEqual(result.returncode, 1)
         self.assertIn("tracked configuration SHA-256 differs", result.stderr)
+
+    def test_observed_run_slots_and_aggregate_budgets_cannot_exceed_authorization(self):
+        record = copy.deepcopy(json.loads(RECORD_PATH.read_text(encoding="utf-8")))
+        record["observed"]["first_training_dispatches"] = 2
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "admission.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            result = self._run(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("one-run authorization", result.stderr)
+
+        record = copy.deepcopy(json.loads(RECORD_PATH.read_text(encoding="utf-8")))
+        record["observed"]["qualification_runs_attempted"] = 3
+        record["observed"]["qualification_program_work_units"] = 30_000_000_001
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "admission.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            result = self._run(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("aggregate authorization", result.stderr)
 
 
 if __name__ == "__main__":

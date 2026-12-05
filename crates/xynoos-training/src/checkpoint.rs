@@ -311,11 +311,15 @@ impl CheckpointCodec {
             return Err(TrainingError::Checkpoint("invalid_file_size_or_type"));
         }
         let digest = scan_file(&path, metadata.len())?;
-        let mut data = decode_file(&path, digest)?;
+        let (mut data, run_config_version) = decode_file(&path, digest)?;
         data.identity.validate(tokenizer)?;
+        let expected_configuration_digest = if run_config_version < 3 {
+            expected_config.legacy_run_digest(expected_identity)
+        } else {
+            expected_config.digest(expected_identity)
+        };
         if data.identity != *expected_identity
-            || data.config.digest(&data.identity) != expected_config.digest(expected_identity)
-            || data.config.digest(&data.identity) != data.configuration_digest
+            || expected_configuration_digest != data.configuration_digest
         {
             return Err(TrainingError::Checkpoint(
                 "identity_or_configuration_mismatch",
@@ -1304,6 +1308,7 @@ struct IdentityFields {
 }
 
 struct RunSettings {
+    version: u32,
     limits: RunLimits,
     memory: crate::TrainingMemoryPlan,
     autograd: ResourceLimits,
@@ -1870,6 +1875,7 @@ fn parse_run_config(bytes: &[u8]) -> Result<RunSettings> {
         )?
     };
     Ok(RunSettings {
+        version,
         limits,
         memory,
         autograd,
@@ -1878,7 +1884,7 @@ fn parse_run_config(bytes: &[u8]) -> Result<RunSettings> {
     })
 }
 
-fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<CheckpointData> {
+fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<(CheckpointData, u32)> {
     let file = File::open(path)?;
     let length = file.metadata()?.len();
     let mut r = DecodeReader::new(BufReader::with_capacity(IO_BUFFER, file));
@@ -1940,6 +1946,7 @@ fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<CheckpointData>
     if settings.limits.max_updates() < optimizer_step {
         return Err(TrainingError::Checkpoint("run_update_limit"));
     }
+    let run_config_version = settings.version;
     let config = TrainingConfig::new(
         optimizer,
         schedule,
@@ -1965,8 +1972,13 @@ fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<CheckpointData>
         data_order,
         validation_order,
     );
+    let expected_config_digest = if run_config_version < 3 {
+        config.legacy_run_digest(&identity)
+    } else {
+        config.digest(&identity)
+    };
     if identity.special_registry_sha256() != identity_fields.special_digest
-        || config.digest(&identity) != identity_fields.config_digest
+        || expected_config_digest != identity_fields.config_digest
         || config.optimizer() != optimizer
         || inventory_digest != inventory_digest_records(&inventory)?
     {
@@ -1974,24 +1986,27 @@ fn decode_file(path: &Path, expected_digest: [u8; 32]) -> Result<CheckpointData>
             "configuration_or_inventory_digest",
         ));
     }
-    Ok(CheckpointData {
-        identity,
-        config,
-        parameters,
-        first_moments,
-        second_moments,
-        optimizer_step,
-        beta1_power,
-        beta2_power,
-        cursor,
-        next_batch_identity,
-        tail_policy,
-        order_state,
-        order_draw_count,
-        counters,
-        digest: expected_digest,
-        configuration_digest: identity_fields.config_digest,
-    })
+    Ok((
+        CheckpointData {
+            identity,
+            config,
+            parameters,
+            first_moments,
+            second_moments,
+            optimizer_step,
+            beta1_power,
+            beta2_power,
+            cursor,
+            next_batch_identity,
+            tail_policy,
+            order_state,
+            order_draw_count,
+            counters,
+            digest: expected_digest,
+            configuration_digest: identity_fields.config_digest,
+        },
+        run_config_version,
+    ))
 }
 
 fn next_batch_identity_for(order: &[u8; 32], cursor: u64) -> [u8; 32] {
@@ -2190,6 +2205,56 @@ mod tests {
         panic!("integrity section missing");
     }
 
+    fn legacy_run_config(current: &[u8], version: u32) -> Vec<u8> {
+        assert_eq!(current.len(), 173);
+        assert_eq!(u32::from_le_bytes(current[..4].try_into().unwrap()), 3);
+        assert!(matches!(version, 1 | 2));
+        let mut legacy = Vec::with_capacity(if version == 1 { 125 } else { 165 });
+        legacy.extend_from_slice(&version.to_le_bytes());
+        legacy.extend_from_slice(&current[4..120]);
+        legacy.extend_from_slice(&current[128..133]);
+        if version == 2 {
+            legacy.extend_from_slice(&current[133..173]);
+        }
+        legacy
+    }
+
+    fn as_legacy_checkpoint(
+        mut bytes: Vec<u8>,
+        version: u32,
+        config: TrainingConfig,
+        identity: &RunIdentity,
+    ) -> Vec<u8> {
+        let (run_field, run_payload, run_length) = independent_field(&bytes, b"IDEN", 15);
+        assert_eq!(run_length, 173);
+        let run = legacy_run_config(&bytes[run_payload..run_payload + run_length], version);
+        let removed = run_length - run.len();
+        bytes.splice(run_payload..run_payload + run_length, run.iter().copied());
+        bytes[run_field + 2..run_field + 10].copy_from_slice(&(run.len() as u64).to_le_bytes());
+
+        let identity_section_length = u64::from_le_bytes(
+            bytes[HEADER_BYTES + 8..HEADER_BYTES + 16]
+                .try_into()
+                .unwrap(),
+        );
+        bytes[HEADER_BYTES + 8..HEADER_BYTES + 16]
+            .copy_from_slice(&(identity_section_length - removed as u64).to_le_bytes());
+        let file_length = bytes.len() as u64;
+        bytes[24..32].copy_from_slice(&file_length.to_le_bytes());
+
+        let (_, config_digest_offset, config_digest_length) = independent_field(&bytes, b"IDEN", 4);
+        assert_eq!(config_digest_length, 32);
+        bytes[config_digest_offset..config_digest_offset + 32]
+            .copy_from_slice(&config.legacy_run_digest(identity));
+        let (_, policy_digest_offset, policy_digest_length) =
+            independent_field(&bytes, b"IDEN", 16);
+        assert_eq!(policy_digest_length, 32);
+        bytes[policy_digest_offset..policy_digest_offset + 32]
+            .copy_from_slice(&Sha256::digest(&run));
+        reseal(&mut bytes);
+        bytes
+    }
+
     fn rejected_semantic_mutation(
         path: &Path,
         canonical: &[u8],
@@ -2294,6 +2359,44 @@ mod tests {
         assert_eq!(optimizer.step_count(), 0);
         assert_eq!(model.parameters().revision(), 74);
         fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn legacy_run_config_v1_and_v2_checkpoints_load_with_the_historical_digest() {
+        let tokenizer = tokenizer();
+        let config = config();
+        let identity = identity(&tokenizer);
+        let model = Transformer::new(
+            Config::RESEARCH_CANDIDATE,
+            &tokenizer,
+            config.seed(),
+            config.autograd_limits(),
+        )
+        .unwrap();
+        let optimizer = AdamW::new(model.parameters(), config.optimizer()).unwrap();
+        let root = root();
+        let snapshot = snapshot(&identity, config, &model, &optimizer, 0);
+        CheckpointCodec::write_atomic(&root, &snapshot).unwrap();
+        let current = fs::read(root.join("checkpoint.xyckpt")).unwrap();
+
+        for version in [1, 2] {
+            let legacy = as_legacy_checkpoint(current.clone(), version, config, &identity);
+            fs::write(root.join("checkpoint.xyckpt"), legacy).unwrap();
+            let loaded = CheckpointCodec::load(&root, &identity, config, &tokenizer).unwrap();
+            assert_eq!(loaded.config, config);
+            assert_eq!(
+                loaded.config.limits().max_process_attempts(),
+                crate::config::DEFAULT_MAX_PROCESS_ATTEMPTS
+            );
+            assert_eq!(
+                loaded.configuration_digest,
+                config.legacy_run_digest(&identity)
+            );
+            for ((_, id), values) in model.inventory().zip(&loaded.parameters) {
+                assert_eq!(model.parameters().value(id).unwrap().data(), values);
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

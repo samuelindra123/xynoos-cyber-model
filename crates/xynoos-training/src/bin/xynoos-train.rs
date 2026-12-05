@@ -112,7 +112,24 @@ struct ProgramWorkBudget {
     scorer_ceiling: u64,
 }
 
+const OBJECTIVE_A_V4_PROGRAM_WORK_BUDGET: ProgramWorkBudget = ProgramWorkBudget {
+    ceiling: 10_000_000_000,
+    lineage_ceiling: 8_000_000_000,
+    state_present_recovery: 5_903_882_668,
+    state_absent_recovery: 7_101_720_396,
+    second_recovery: 1_200_065_952,
+    initialization: 40_236_560,
+    baseline_ceiling: 900_000_000,
+    scorer_ceiling: 600_000_000,
+};
+
 const MAX_PROGRAM_WORK: u64 = 10_000_000_000;
+const MAX_LINEAGE_WORK: u64 = 8_000_000_000;
+const MAX_GENERIC_RUNTIME: Duration = Duration::from_secs(120);
+const MAX_ATTEMPT_RUNTIME: Duration = Duration::from_secs(90);
+const MAX_GENERIC_UPDATES: u64 = 24;
+const MAX_GENERIC_TOKENS: u64 = 768;
+const MAX_AUTHORIZED_PROCESS_ATTEMPTS: u64 = 2;
 
 impl ProgramWorkBudget {
     fn phase_ceilings(self) -> CliResult<u64> {
@@ -362,6 +379,14 @@ fn dispatch(args: Args) -> Result<(), i32> {
                 .as_deref()
                 .ok_or_else(|| report("--config is required for this command".to_owned()))?;
             let mut prepared = prepare(config_path).map_err(report)?;
+            validate_training_resource_envelope(
+                args.command,
+                &prepared.dataset_id,
+                prepared.config.limits(),
+                prepared.config.schedule().total_updates(),
+                prepared.program_work,
+            )
+            .map_err(report)?;
             validate_program_work_authorization(
                 args.command,
                 &prepared.dataset_id,
@@ -1086,6 +1111,9 @@ fn validate_program_work_authorization(
     if !matches!(command, CommandKind::Run | CommandKind::Resume) {
         return Ok(());
     }
+    if has_program_work && dataset_id != OBJECTIVE_A_V4_DATASET_ID {
+        return Err("program_work authorization is reserved for Objective A v4".into());
+    }
     require_program_work_for_dataset(dataset_id, has_program_work)?;
     if !has_program_work {
         return Ok(());
@@ -1095,6 +1123,61 @@ fn validate_program_work_authorization(
     }
     if !authorize_training_run {
         return Err("Objective A program-work runs require --authorize-training-run".into());
+    }
+    Ok(())
+}
+
+fn validate_training_resource_envelope(
+    command: CommandKind,
+    dataset_id: &str,
+    limits: RunLimits,
+    scheduled_updates: u64,
+    program_work: Option<ProgramWorkBudget>,
+) -> CliResult<()> {
+    if !matches!(command, CommandKind::Run | CommandKind::Resume) {
+        return Ok(());
+    }
+    let objective_a_v4 = dataset_id == OBJECTIVE_A_V4_DATASET_ID;
+    if objective_a_v4 && program_work != Some(OBJECTIVE_A_V4_PROGRAM_WORK_BUDGET) {
+        return Err("Objective A v4 requires its frozen program_work envelope".into());
+    }
+    if !objective_a_v4 && program_work.is_some() {
+        return Err("program_work authorization is reserved for Objective A v4".into());
+    }
+    let (max_runtime, max_attempt_runtime, max_updates, max_tokens) = if objective_a_v4 {
+        (
+            Duration::from_secs(180),
+            MAX_ATTEMPT_RUNTIME,
+            15,
+            MAX_GENERIC_TOKENS,
+        )
+    } else {
+        (
+            MAX_GENERIC_RUNTIME,
+            MAX_ATTEMPT_RUNTIME,
+            MAX_GENERIC_UPDATES,
+            MAX_GENERIC_TOKENS,
+        )
+    };
+    if limits.cumulative_work() > MAX_LINEAGE_WORK
+        || limits.max_runtime() > max_runtime
+        || limits.max_attempt_runtime() > max_attempt_runtime
+        || limits.max_process_attempts() > MAX_AUTHORIZED_PROCESS_ATTEMPTS
+        || limits.max_updates() > max_updates
+        || scheduled_updates
+            > if objective_a_v4 {
+                14
+            } else {
+                MAX_GENERIC_UPDATES
+            }
+        || limits.consumed_tokens() > max_tokens
+        || limits.supervised_tokens() > max_tokens
+    {
+        return Err(if objective_a_v4 {
+            "Objective A v4 configuration exceeds its approved resource envelope".into()
+        } else {
+            "training configuration exceeds the existing generic resource ceilings".into()
+        });
     }
     Ok(())
 }
@@ -3118,6 +3201,17 @@ mod tests {
         assert!(
             validate_program_work_authorization(
                 CommandKind::Run,
+                "other-dataset",
+                true,
+                true,
+                true
+            )
+            .unwrap_err()
+            .contains("reserved for Objective A v4")
+        );
+        assert!(
+            validate_program_work_authorization(
+                CommandKind::Run,
                 OBJECTIVE_A_V4_DATASET_ID,
                 true,
                 false,
@@ -3180,6 +3274,107 @@ mod tests {
         .unwrap();
         assert!(parsed.approve_resource_policy);
         assert!(parsed.authorize_training_run);
+    }
+
+    fn scope_limits(
+        max_runtime_seconds: u64,
+        max_process_attempts: u64,
+        cumulative_work: u64,
+        max_updates: u64,
+        token_limit: u64,
+    ) -> RunLimits {
+        RunLimits::new(
+            1,
+            max_updates,
+            token_limit,
+            token_limit,
+            cumulative_work,
+            ResourceLimits::MAX_BYTES,
+            Duration::from_secs(max_runtime_seconds),
+            Duration::from_secs(90),
+            1,
+            1,
+        )
+        .unwrap()
+        .with_max_process_attempts(max_process_attempts)
+        .unwrap()
+    }
+
+    #[test]
+    fn elevated_resource_envelope_is_limited_to_objective_a_v4() {
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                "other-dataset",
+                scope_limits(120, 2, 8_000_000_000, 24, 768),
+                24,
+                None,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                "other-dataset",
+                scope_limits(180, 2, 8_000_000_000, 24, 768),
+                24,
+                None,
+            )
+            .unwrap_err()
+            .contains("generic resource ceilings")
+        );
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                "other-dataset",
+                scope_limits(120, 4, 8_000_000_000, 24, 768),
+                24,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                scope_limits(180, 2, 8_000_000_000, 15, 480),
+                14,
+                Some(OBJECTIVE_A_V4_PROGRAM_WORK_BUDGET),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                scope_limits(181, 2, 8_000_000_000, 15, 480),
+                14,
+                Some(OBJECTIVE_A_V4_PROGRAM_WORK_BUDGET),
+            )
+            .is_err()
+        );
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                scope_limits(180, 2, 8_000_000_001, 15, 480),
+                14,
+                Some(OBJECTIVE_A_V4_PROGRAM_WORK_BUDGET),
+            )
+            .is_err()
+        );
+        let mut altered_program_work = OBJECTIVE_A_V4_PROGRAM_WORK_BUDGET;
+        altered_program_work.ceiling += 1;
+        assert!(
+            validate_training_resource_envelope(
+                CommandKind::Run,
+                OBJECTIVE_A_V4_DATASET_ID,
+                scope_limits(180, 2, 8_000_000_000, 15, 480),
+                14,
+                Some(altered_program_work),
+            )
+            .is_err()
+        );
     }
 
     struct Scratch(PathBuf);

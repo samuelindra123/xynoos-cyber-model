@@ -251,22 +251,62 @@ def verify_record(record_path):
         and set(observed)
         == {
             "first_training_dispatches",
+            "first_training_optimizer_updates",
+            "first_training_program_work_units",
+            "first_training_runtime_ns",
             "objective_a_optimizer_updates",
             "private_external_transfer_events",
+            "qualification_checkpoints",
+            "qualification_optimizer_updates",
+            "qualification_program_work_units",
+            "qualification_runs_attempted",
             "qualification_runs_completed",
+            "qualification_runtime_ns",
             "trained_checkpoints",
         },
         "observed-result fields differ from schema",
     )
     for name, value in observed.items():
         _expect(isinstance(value, int) and not isinstance(value, bool) and value >= 0, f"observed {name} must be a nonnegative integer")
-    _expect(observed["qualification_runs_completed"] <= qualification["run_count"], "qualification run count exceeds its authorization")
+    _expect(observed["qualification_runs_attempted"] <= qualification["run_count"], "qualification attempt count exceeds its authorization")
+    _expect(observed["qualification_runs_completed"] <= observed["qualification_runs_attempted"], "completed qualification runs exceed attempted runs")
+    _expect(observed["first_training_dispatches"] <= 1, "first-training dispatch count exceeds its one-run authorization")
+    _expect(observed["trained_checkpoints"] <= observed["first_training_dispatches"], "trained checkpoints exceed first-training dispatches")
+    _expect(observed["qualification_checkpoints"] <= observed["qualification_runs_attempted"], "qualification checkpoints exceed attempted runs")
+    _expect(observed["qualification_optimizer_updates"] <= 14 * observed["qualification_runs_attempted"], "qualification optimizer updates exceed the attempted-run cap")
+    _expect(observed["qualification_optimizer_updates"] >= 14 * observed["qualification_runs_completed"], "completed qualification runs lack their full optimizer updates")
+    _expect(observed["qualification_checkpoints"] >= observed["qualification_runs_completed"], "completed qualification runs lack final checkpoints")
+    _expect(observed["first_training_optimizer_updates"] <= 14 * observed["first_training_dispatches"], "first-training optimizer updates exceed the one-run cap")
+    if observed["trained_checkpoints"] > 0:
+        _expect(observed["first_training_optimizer_updates"] == 14, "trained checkpoint lacks the complete first-training schedule")
+    _expect(
+        observed["objective_a_optimizer_updates"]
+        == observed["qualification_optimizer_updates"] + observed["first_training_optimizer_updates"],
+        "Objective A optimizer update total differs from its qualification and first-training totals",
+    )
+    _expect(observed["qualification_program_work_units"] <= qualification["max_aggregate_program_work_units"], "qualification work exceeds its aggregate authorization")
+    _expect(observed["qualification_runtime_ns"] <= qualification["max_aggregate_cumulative_runtime_seconds"] * 1_000_000_000, "qualification runtime exceeds its aggregate authorization")
+    _expect(observed["first_training_program_work_units"] <= first["max_program_work_units"], "first-training work exceeds its run authorization")
+    _expect(observed["first_training_runtime_ns"] <= first["max_cumulative_runtime_seconds"] * 1_000_000_000, "first-training runtime exceeds its run authorization")
+    _expect(
+        observed["qualification_program_work_units"] + observed["first_training_program_work_units"]
+        <= qualification["max_aggregate_program_work_units"] + first["max_program_work_units"],
+        "combined qualification and first-training work exceeds its authorization",
+    )
+    _expect(
+        observed["qualification_runtime_ns"] + observed["first_training_runtime_ns"]
+        <= (qualification["max_aggregate_cumulative_runtime_seconds"] + first["max_cumulative_runtime_seconds"]) * 1_000_000_000,
+        "combined qualification and first-training runtime exceeds its authorization",
+    )
     if observed["private_external_transfer_events"] > 0:
         _expect(conditions["private_checkpoint_destination_approved"]["passed"], "external transfer requires an approved private destination")
         _expect(conditions["synthetic_recovery_exercise_authorized"]["passed"], "external transfer requires synthetic exercise authorization")
     if conditions["synthetic_recovery_exercise_authorized"]["passed"]:
         _expect(conditions["private_checkpoint_destination_approved"]["passed"], "synthetic recovery authorization requires an approved private destination")
     if conditions["three_workload_qualifications_authorized"]["passed"]:
+        _expect(conditions["aggregate_experiment_budget_approved"]["passed"], "qualification authorization requires its aggregate budget approval")
+    if observed["qualification_runs_attempted"] > 0:
+        _expect(conditions["three_workload_qualifications_authorized"]["passed"], "qualification attempts require explicit authorization")
         qualification_prerequisites = REQUIRED_CONDITIONS - {
             "three_workload_qualifications_authorized",
             "three_workload_qualifications_passed",
@@ -274,10 +314,8 @@ def verify_record(record_path):
         }
         _expect(
             all(conditions[name]["passed"] for name in qualification_prerequisites),
-            "qualification authorization requires accepted engine, protocol, resource policy, and private recovery gates",
+            "qualification attempts require accepted engine, protocol, resource policy, and private recovery gates",
         )
-    if observed["qualification_runs_completed"] > 0:
-        _expect(conditions["three_workload_qualifications_authorized"]["passed"], "qualification runs require explicit authorization")
     if conditions["three_workload_qualifications_passed"]["passed"]:
         _expect(observed["qualification_runs_completed"] == qualification["run_count"], "all three qualification results are required")
         _expect(conditions["three_workload_qualifications_authorized"]["passed"], "qualification results require explicit run authorization")
@@ -337,7 +375,7 @@ def verify_record(record_path):
         _expect(conditions["private_checkpoint_destination_approved"]["passed"], "external recovery requires an approved private destination")
         _expect(conditions["synthetic_recovery_exercise_authorized"]["passed"], "external recovery requires synthetic exercise authorization")
         _expect(observed["private_external_transfer_events"] > 0, "external recovery requires a completed transfer event")
-    if observed["objective_a_optimizer_updates"] > 0 or observed["trained_checkpoints"] > 0:
+    if observed["first_training_optimizer_updates"] > 0 or observed["trained_checkpoints"] > 0:
         _expect(conditions["first_training_dispatch_authorized"]["passed"], "training artifacts require first-training dispatch authorization")
 
     if conditions["accepted_source_sha_confirmed"]["passed"]:

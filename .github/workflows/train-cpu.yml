@@ -1,4 +1,5 @@
 name: Manually dispatched bounded native CPU training
+run-name: XYNOOS Objective A v4 ${{ inputs.run_slot }} ${{ inputs.config_sha256 }}
 
 on:
   workflow_dispatch:
@@ -19,6 +20,16 @@ on:
         description: SHA-256 of the dataset task index used by native validation scoring
         required: true
         type: string
+      run_slot:
+        description: One preflight or one of the three qualification and single training slots
+        required: true
+        type: choice
+        options:
+          - preflight
+          - qualification-1
+          - qualification-2
+          - qualification-3
+          - first-training
       authorize_training_run:
         description: Explicitly authorize the finite run described by this configuration
         required: true
@@ -32,9 +43,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: native-cpu-training-${{ github.ref }}
+  group: native-cpu-training
   cancel-in-progress: false
 
 env:
@@ -68,10 +80,41 @@ jobs:
           fetch-depth: 0
           path: config-revision
 
+      - name: Admit at most one attempt per frozen training slot
+        working-directory: ${{ github.workspace }}/config-revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SLOT: ${{ inputs.run_slot }}
+          CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          RUN_AUTHORIZED: ${{ inputs.authorize_training_run }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp \
+            "/repos/$GITHUB_REPOSITORY/actions/workflows/train-cpu.yml/runs?branch=main&event=workflow_dispatch&per_page=100" \
+            | python3 tools/training_workflow_slots.py \
+                --slot "$RUN_SLOT" --config-sha256 "$CONFIG_SHA256" \
+                --authorized "$RUN_AUTHORIZED" --run-attempt "$RUN_ATTEMPT" \
+                --ref "$RUN_REF" --run-id "$RUN_ID"
+
       - name: Require complete machine-checked training admission
         if: ${{ inputs.authorize_training_run }}
         working-directory: ${{ github.workspace }}/config-revision
         run: python3 tools/validate_training_admission.py docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+
+      - name: Require successful Foundation CI on the exact configuration head
+        if: ${{ inputs.authorize_training_run }}
+        working-directory: ${{ github.workspace }}/config-revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG_REF_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp \
+            "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$CONFIG_REF_SHA&per_page=100" \
+            | python3 -c 'import json,sys; from tools.training_workflow_identity import require_exact_foundation_ci; print("Exact-head Foundation CI run:", require_exact_foundation_ci(json.load(sys.stdin), sys.argv[1]))' "$CONFIG_REF_SHA"
 
       - name: Check out the independently attested source revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,6 +128,7 @@ jobs:
         env:
           CONFIG_PATH: ${{ inputs.config_path }}
           CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          CONFIG_PATH_INPUT: ${{ inputs.config_path }}
           TASK_INDEX_SHA256: ${{ inputs.task_index_sha256 }}
           SOURCE_SHA: ${{ inputs.source_revision }}
           CONFIG_REF_SHA: ${{ github.sha }}
@@ -92,6 +136,7 @@ jobs:
           SOURCE_WORKSPACE: ${{ github.workspace }}/source
           RUN_AUTHORIZED: ${{ inputs.authorize_training_run }}
           RESOURCE_POLICY_APPROVED: ${{ inputs.approve_resource_policy }}
+          RUN_SLOT: ${{ inputs.run_slot }}
         run: |
           python3 - <<'PY'
           import hashlib
@@ -301,6 +346,7 @@ jobs:
           RUN_AUTHORIZED: ${{ inputs.authorize_training_run }}
           CONFIG_WORKSPACE: ${{ github.workspace }}/config-revision
           CONFIG_SHA256: ${{ inputs.config_sha256 }}
+          CONFIG_PATH_INPUT: ${{ inputs.config_path }}
           SOURCE_SHA: ${{ inputs.source_revision }}
         run: |
           set -euo pipefail
@@ -311,7 +357,7 @@ jobs:
           echo "VALIDATION_PATH=$validation_path" >> "$GITHUB_ENV"
           "$TRAIN_BIN" validate --config "$CONFIG_ABS" --artifact-root "$artifact_root" > "$validation_path"
           if [ "$RUN_AUTHORIZED" = "true" ]; then
-            CONFIG_WORKSPACE="$CONFIG_WORKSPACE" CONFIG_SHA256="$CONFIG_SHA256" SOURCE_SHA="$SOURCE_SHA" VALIDATION_PATH="$validation_path" python3 - <<'PY'
+            CONFIG_WORKSPACE="$CONFIG_WORKSPACE" CONFIG_SHA256="$CONFIG_SHA256" CONFIG_PATH_INPUT="$CONFIG_PATH_INPUT" SOURCE_SHA="$SOURCE_SHA" VALIDATION_PATH="$validation_path" python3 - <<'PY'
           import json
           import os
           import sys
@@ -320,10 +366,19 @@ jobs:
           config_workspace = Path(os.environ["CONFIG_WORKSPACE"]).resolve(strict=True)
           sys.path.insert(0, str(config_workspace / "tools"))
           from training_workflow_identity import require_native_run_config_sha256
+          from training_workflow_identity import require_admitted_experiment_config
 
           admission_path = config_workspace / "docs/reports/TASK-006-U-TRAINING-ADMISSION.json"
           admission = json.loads(admission_path.read_text(encoding="utf-8"))
           validation = json.loads(Path(os.environ["VALIDATION_PATH"]).read_text(encoding="utf-8"))
+          dispatched_config_path = config_workspace / os.environ["CONFIG_PATH_INPUT"]
+          dispatched_config = json.loads(dispatched_config_path.read_text(encoding="utf-8"))
+          require_admitted_experiment_config(
+              admission,
+              os.environ["CONFIG_PATH_INPUT"],
+              os.environ["CONFIG_SHA256"],
+              dispatched_config,
+          )
           expected = admission["experiment"]["config_typed_sha256"]
           observed = require_native_run_config_sha256(
               validation,

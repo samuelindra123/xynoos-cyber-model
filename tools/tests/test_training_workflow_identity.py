@@ -6,6 +6,8 @@ from tools.training_workflow_identity import (
     final_validation_uses_run_config,
     matches_run_identity,
     native_run_config_sha256,
+    require_admitted_experiment_config,
+    require_exact_foundation_ci,
     require_native_run_config_sha256,
 )
 
@@ -21,6 +23,26 @@ RUN_IDENTITY = {
     "dataset_id": "d" * 64,
     "dataset_sha256": "e" * 64,
     "tokenizer_sha256": "f" * 64,
+}
+ADMISSION = {
+    "experiment": {
+        "config_path": "task006-objective-a-v4-run.json",
+        "config_raw_sha256": RAW_CONFIG_SHA,
+        "config_typed_sha256": RUN_CONFIG_SHA,
+        "experiment_id": "xynoos-cyber-0.1-objective-a-v4-first-001",
+        "dataset_id": RUN_IDENTITY["dataset_id"],
+        "dataset_manifest_sha256": RUN_IDENTITY["dataset_sha256"],
+        "tokenizer_sha256": RUN_IDENTITY["tokenizer_sha256"],
+        "source_revision": SOURCE_SHA,
+    }
+}
+CONFIG = {
+    "experiment_id": ADMISSION["experiment"]["experiment_id"],
+    "dataset_id": ADMISSION["experiment"]["dataset_id"],
+    "dataset_manifest_sha256": ADMISSION["experiment"]["dataset_manifest_sha256"],
+    "tokenizer_sha256": ADMISSION["experiment"]["tokenizer_sha256"],
+    "source_revision": SOURCE_SHA,
+    "program_work": {"ceiling": 10_000_000_000},
 }
 
 
@@ -65,11 +87,77 @@ class TrainingWorkflowIdentityTests(unittest.TestCase):
                 self.validation_report(), RAW_CONFIG_SHA, SOURCE_SHA, "c" * 64
             )
 
+    def test_dispatched_config_is_bound_to_admission_including_non_native_fields(self):
+        self.assertTrue(
+            require_admitted_experiment_config(
+                ADMISSION,
+                "task006-objective-a-v4-run.json",
+                RAW_CONFIG_SHA,
+                CONFIG,
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "path differs from admission"):
+            require_admitted_experiment_config(
+                ADMISSION, "other.json", RAW_CONFIG_SHA, CONFIG
+            )
+        with self.assertRaisesRegex(ValueError, "digest differs from admission"):
+            require_admitted_experiment_config(
+                ADMISSION, "task006-objective-a-v4-run.json", "c" * 64, CONFIG
+            )
+        changed_id = {**CONFIG, "experiment_id": "different-experiment"}
+        with self.assertRaisesRegex(ValueError, "experiment_id differs from admission"):
+            require_admitted_experiment_config(
+                ADMISSION,
+                "task006-objective-a-v4-run.json",
+                RAW_CONFIG_SHA,
+                changed_id,
+            )
+
     def test_source_mismatch_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "different source revision"):
             native_run_config_sha256(
                 self.validation_report(), RAW_CONFIG_SHA, "9" * 40
             )
+
+    def test_exact_foundation_ci_requires_latest_success_at_the_bound_head(self):
+        runs = {
+            "workflow_runs": [
+                {
+                    "id": 10,
+                    "name": "Foundation CI",
+                    "head_sha": SOURCE_SHA,
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "id": 20,
+                    "name": "Foundation CI",
+                    "head_sha": SOURCE_SHA,
+                    "status": "completed",
+                    "conclusion": "failure",
+                },
+                {
+                    "id": 30,
+                    "name": "Other workflow",
+                    "head_sha": SOURCE_SHA,
+                    "status": "completed",
+                    "conclusion": "failure",
+                },
+                {
+                    "id": 40,
+                    "name": "Foundation CI",
+                    "head_sha": "9" * 40,
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            ]
+        }
+        with self.assertRaisesRegex(ValueError, "latest Foundation CI result"):
+            require_exact_foundation_ci(runs, SOURCE_SHA)
+        runs["workflow_runs"][1]["conclusion"] = "success"
+        self.assertEqual(require_exact_foundation_ci(runs, SOURCE_SHA), "20")
+        with self.assertRaisesRegex(ValueError, "no result for the exact"):
+            require_exact_foundation_ci(runs, "8" * 40)
 
     def test_runtime_record_requires_every_identity_field(self):
         self.assertTrue(matches_run_identity(RUN_IDENTITY, RUN_IDENTITY))

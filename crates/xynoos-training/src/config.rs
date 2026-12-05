@@ -514,6 +514,20 @@ impl TrainingConfig {
 
     /// Canonical digest over the typed configuration fields persisted by v1.
     pub fn digest(self, identity: &RunIdentity) -> [u8; 32] {
+        self.digest_with_process_attempts(identity, true)
+    }
+
+    /// Historical digest used by checkpoint RUN1 versions 1 and 2, which did
+    /// not persist a process-attempt limit.
+    pub(crate) fn legacy_run_digest(self, identity: &RunIdentity) -> [u8; 32] {
+        self.digest_with_process_attempts(identity, false)
+    }
+
+    fn digest_with_process_attempts(
+        self,
+        identity: &RunIdentity,
+        include_process_attempts: bool,
+    ) -> [u8; 32] {
         let mut bytes = Vec::with_capacity(256);
         bytes.extend_from_slice(MODEL_ID.as_bytes());
         bytes.extend_from_slice(&(identity.source_repository_id.len() as u64).to_le_bytes());
@@ -548,7 +562,13 @@ impl TrainingConfig {
             self.limits.consumed_tokens,
             self.limits.supervised_tokens,
             self.limits.cumulative_work,
-            self.limits.max_process_attempts,
+        ] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        if include_process_attempts {
+            bytes.extend_from_slice(&self.limits.max_process_attempts.to_le_bytes());
+        }
+        for value in [
             self.limits.owned_memory_bytes as u64,
             self.limits.max_runtime.as_nanos() as u64,
             self.limits.max_attempt_runtime.as_nanos() as u64,

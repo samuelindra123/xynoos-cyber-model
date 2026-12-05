@@ -21,31 +21,31 @@
   },
   "conditions": {
     "accepted_source_sha_confirmed": {
-      "evidence": "Owner acceptance of source cfd33e14f1d3816cc8f931a3f611e89706e66dce is not recorded.",
+      "evidence": "The consolidated candidate has not been merged; the accepted main SHA remains 32eca2b900c4f7a88294f7a24a5dfae0604ae798.",
       "passed": false
     },
     "aggregate_experiment_budget_approved": {
-      "evidence": "Aggregate qualification cap is 30000000000 work units and 540 seconds; owner approval is not recorded.",
-      "passed": false
+      "evidence": "Owner instruction dated 2026-12-05 authorizes exactly three qualification runs capped at 30000000000 program-work units and 540 cumulative seconds, plus one conditional first run capped at 10000000000 units and 180 seconds.",
+      "passed": true
     },
     "dataset_tokenizer_verified": {
       "evidence": "Native preflight and frozen manifest, task-index, tokenizer, and fit-record hashes are recorded in TASK-006-I-V4-EXPERIMENT-BUNDLE.md.",
       "passed": true
     },
     "engine_accepted_by_owner": {
-      "evidence": "PR #36 remains a draft; engine acceptance is not recorded.",
+      "evidence": "Owner conditionally authorized acceptance and squash merge after independent reverification and exact-head CI; PR #36 remains draft while confirmed defects are being remediated.",
       "passed": false
     },
     "exact_head_foundation_ci_passed": {
-      "evidence": "Foundation CI run 47402400991 passed at exact candidate head 9bd09ffeced3bee3eeddf5e0f4efcf7c195771e1; the current durable-state refresh requires its own exact-head rerun.",
-      "passed": true
+      "evidence": "Foundation CI run 47404960870 passed at exact candidate head 4ab4eb9e1d7657096ee6a337637aff567e9df321; the current defect-remediation changes do not yet have an exact-head CI result.",
+      "passed": false
     },
     "external_recovery_exercise_passed": {
       "evidence": "No private destination is approved; no external checkpoint transfer or recovery exercise occurred.",
       "passed": false
     },
     "first_training_dispatch_authorized": {
-      "evidence": "Run-specific first-training authorization is not recorded.",
+      "evidence": "Owner conditionally authorized one first-training run; the final accepted source/config hashes and remaining prerequisite gates are not yet bound to a dispatch.",
       "passed": false
     },
     "immutable_configuration_verified": {
@@ -53,28 +53,28 @@
       "passed": true
     },
     "independent_review_completed": {
-      "evidence": "Independent review of the new resource-admission and checkpoint-transfer changes is not available for this candidate head.",
+      "evidence": "A separate GPT-6 review session found confirmed legacy-checkpoint and authorization/workflow defects; fixes are not yet independently reverified. Gemini 3.8 Flash High is unavailable in this environment.",
       "passed": false
     },
     "private_checkpoint_destination_approved": {
-      "evidence": "No private off-host destination, credential scope, or retention policy has been approved.",
+      "evidence": "Drive inspection found no shared drive or matching XYNOOS folder; no private POSIX destination, credential scope, access list, or retention policy is approved.",
       "passed": false
     },
     "resource_policy_approved": {
-      "evidence": "The 8B lineage, 10B program, and 180/90-second runtime envelope remains provisional.",
+      "evidence": "Owner instruction authorizes the Objective A v4 envelope only after independent reverification and exact-head Foundation CI; both are pending for the remediation head.",
       "passed": false
     },
     "scientific_protocol_accepted": {
-      "evidence": "Owner acceptance of the frozen Objective A v4 synthetic objective and metric is not recorded.",
+      "evidence": "Owner conditionally accepted the frozen Objective A v4 objective; the required human quality review remains pending. Review inventory: TASK-006-D1-OBJECTIVE-A-V4-HUMAN-REVIEW-INVENTORY.md.",
       "passed": false
     },
     "synthetic_recovery_exercise_authorized": {
-      "evidence": "Owner authorization for a synthetic private-store transfer and recovery exercise is not recorded.",
+      "evidence": "Owner authorized local synthetic staging and recovery exercises, and the 28 existing transfer tests passed. An external private-store exercise remains blocked until a destination is identified and approved.",
       "passed": false
     },
     "three_workload_qualifications_authorized": {
-      "evidence": "Owner authorization for exactly three isolated qualification runs is not recorded.",
-      "passed": false
+      "evidence": "Owner instruction dated 2026-12-05 authorizes exactly three isolated Objective A v4 CPU qualification runs, conditional on all admission and private-persistence gates; the workflow will reserve three one-attempt slots.",
+      "passed": true
     },
     "three_workload_qualifications_passed": {
       "evidence": "Three exact-provider workload qualification runs include optimizer updates and have not been authorized or run.",
@@ -96,9 +96,17 @@
   },
   "observed": {
     "first_training_dispatches": 0,
+    "first_training_optimizer_updates": 0,
+    "first_training_program_work_units": 0,
+    "first_training_runtime_ns": 0,
     "objective_a_optimizer_updates": 0,
     "private_external_transfer_events": 0,
+    "qualification_checkpoints": 0,
+    "qualification_optimizer_updates": 0,
+    "qualification_program_work_units": 0,
+    "qualification_runs_attempted": 0,
     "qualification_runs_completed": 0,
+    "qualification_runtime_ns": 0,
     "trained_checkpoints": 0
   },
   "private_storage": {
