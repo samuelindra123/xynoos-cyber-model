@@ -416,7 +416,8 @@ jobs:
           timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run \
             --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT" \
             --admission-record "$ADMISSION_RECORD_PATH" --run-slot "$XYNOOS_RUN_SLOT" \
-            --approve-resource-policy --authorize-training-run
+            --approve-resource-policy --authorize-training-run \
+            >"$ARTIFACT_ROOT/train.stdout" 2>"$ARTIFACT_ROOT/train.stderr"
 
       - name: Verify runtime artifacts and produce integrity manifest
         id: artifacts
@@ -733,24 +734,12 @@ jobs:
               raise SystemExit("successful run is missing validated acceptance evidence: " + ", ".join(missing or ["invalid integrity manifest"]))
           PY
 
-      - name: Upload bounded logs and reports without model weights
+      - name: Refuse public upload of private training evidence
         if: ${{ always() && inputs.authorize_training_run && steps.artifacts.outcome == 'success' }}
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: xynoos-native-cpu-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/final-report.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/final-validation.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/failure-report.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/metrics.jsonl
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/handoff.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/checkpoint-inspection.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/validation-scoring.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/artifact-integrity.json
-            ${{ runner.temp }}/xynoos-cpu-${{ github.run_id }}/process.stderr
-          if-no-files-found: warn
-          retention-days: 3
-          compression-level: 6
+        shell: bash
+        run: |
+          echo "::error::Training reports, metrics, checkpoints, and recovery state require the approved private-store adapter; public Actions artifact upload is disabled."
+          exit 1
 
       - name: Upload validation-only result
         if: ${{ success() && !inputs.authorize_training_run }}
