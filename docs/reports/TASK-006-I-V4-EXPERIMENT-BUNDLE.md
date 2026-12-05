@@ -96,9 +96,10 @@ verify that the configuration revision descends from the source revision.
   fails closed. The runtime journal separately enforces at most two process
   attempts. These resource policy changes remain provisional and require
   explicit owner approval before activation or dispatch. Objective A CLI
-  `run`/`resume` also requires `--approve-resource-policy` and
-  `--authorize-training-run`; the workflow passes both only after its separate
-  approval and dispatch inputs are true.
+  `run`/`resume` also requires `--approve-resource-policy`,
+  `--authorize-training-run`, `--admission-record`, and `--run-slot`. It checks
+  the phase gates and exact main-branch workflow context; the workflow passes
+  these only after its run-history and admission checks.
 - Provider: GitHub Actions CPU. Exact full-workload throughput, elapsed time,
   memory peak, and checkpoint publication measurements remain pending.
 
@@ -128,7 +129,7 @@ cybersecurity knowledge, broad language ability, or generalization.
 The native CLI supports resume from an intact artifact root. After restoring
 and verifying that complete root, its continuation command is:
 
-    xynoos-train resume --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>
+    xynoos-train resume --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root> --admission-record <admission.json> --run-slot <qualification-1|qualification-2|qualification-3|first-training>
 
 The path placeholder cannot be resolved until the owner selects a destination.
 The new `tools/checkpoint_transfer_store.py` supports immutable publish,

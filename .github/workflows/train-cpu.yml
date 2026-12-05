@@ -90,6 +90,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_REF: ${{ github.ref }}
           RUN_ID: ${{ github.run_id }}
+          ADMISSION_RECORD_PATH: ${{ github.workspace }}/config-revision/docs/reports/TASK-006-U-TRAINING-ADMISSION.json
         run: |
           set -euo pipefail
           gh api --paginate --slurp \
@@ -97,12 +98,24 @@ jobs:
             | python3 tools/training_workflow_slots.py \
                 --slot "$RUN_SLOT" --config-sha256 "$CONFIG_SHA256" \
                 --authorized "$RUN_AUTHORIZED" --run-attempt "$RUN_ATTEMPT" \
-                --ref "$RUN_REF" --run-id "$RUN_ID"
+                --ref "$RUN_REF" --run-id "$RUN_ID" \
+                --admission-record "$ADMISSION_RECORD_PATH"
 
       - name: Require complete machine-checked training admission
         if: ${{ inputs.authorize_training_run }}
         working-directory: ${{ github.workspace }}/config-revision
-        run: python3 tools/validate_training_admission.py docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+        env:
+          RUN_SLOT: ${{ inputs.run_slot }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUN_SLOT" in
+            qualification-1|qualification-2|qualification-3) phase=qualification ;;
+            first-training) phase=first-training ;;
+            *) echo "::error::Unknown Objective A training slot"; exit 2 ;;
+          esac
+          python3 tools/validate_training_admission.py \
+            docs/reports/TASK-006-U-TRAINING-ADMISSION.json --phase "$phase"
 
       - name: Require successful Foundation CI on the exact configuration head
         if: ${{ inputs.authorize_training_run }}
@@ -395,9 +408,14 @@ jobs:
         if: ${{ success() && inputs.authorize_training_run }}
         env:
           TRAIN_BIN: ${{ github.workspace }}/source/target/release/xynoos-train
+          ADMISSION_RECORD_PATH: ${{ github.workspace }}/config-revision/docs/reports/TASK-006-U-TRAINING-ADMISSION.json
+          XYNOOS_RUN_SLOT: ${{ inputs.run_slot }}
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT" --approve-resource-policy --authorize-training-run
+          timeout --signal=TERM --kill-after=30s 240s "$TRAIN_BIN" run \
+            --config "$CONFIG_ABS" --artifact-root "$ARTIFACT_ROOT" \
+            --admission-record "$ADMISSION_RECORD_PATH" --run-slot "$XYNOOS_RUN_SLOT" \
+            --approve-resource-policy --authorize-training-run
 
       - name: Verify runtime artifacts and produce integrity manifest
         id: artifacts

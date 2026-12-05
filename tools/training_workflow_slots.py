@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from pathlib import Path
 import re
 import sys
 
@@ -31,7 +32,15 @@ def _workflow_run_pages(value):
 
 
 def verify_run_slot(
-    *, slot, config_sha256, authorized, run_attempt, ref, current_run_id, workflow_runs
+    *,
+    slot,
+    config_sha256,
+    authorized,
+    run_attempt,
+    ref,
+    current_run_id,
+    workflow_runs,
+    run_evidence=None,
 ):
     """Validate a preflight or consume one frozen training slot exactly once."""
     if not isinstance(authorized, bool):
@@ -92,6 +101,42 @@ def verify_run_slot(
         if previous:
             raise RunSlotError("preflight must precede every training slot")
         return {"slot": slot, "authorized": False, "previous_training_attempts": 0}
+    if not isinstance(run_evidence, list):
+        raise RunSlotError("authorized training requires the recorded run-evidence ledger")
+    evidence_by_slot = {}
+    for receipt in run_evidence:
+        if not isinstance(receipt, dict):
+            raise RunSlotError("run-evidence ledger contains an invalid receipt")
+        receipt_slot = receipt.get("run_slot")
+        if (
+            not isinstance(receipt_slot, str)
+            or receipt_slot not in RUN_SLOTS
+            or receipt_slot in evidence_by_slot
+        ):
+            raise RunSlotError("run-evidence ledger repeats or misidentifies a finite slot")
+        evidence_by_slot[receipt_slot] = receipt
+    if set(evidence_by_slot) != set(previous):
+        raise RunSlotError("run-evidence ledger does not match GitHub's prior training slots")
+    for previous_slot, run in previous.items():
+        receipt = evidence_by_slot[previous_slot]
+        try:
+            run_id = str(run["id"])
+            run_attempt_value = run["run_attempt"]
+            head_sha = run["head_sha"]
+            conclusion = run["conclusion"]
+        except (KeyError, TypeError) as error:
+            raise RunSlotError("GitHub run history lacks receipt-binding fields") from error
+        if (
+            receipt.get("run_id") != run_id
+            or receipt.get("run_slot") != previous_slot
+            or receipt.get("run_attempt") != run_attempt_value
+            or receipt.get("head_sha") != head_sha
+            or receipt.get("conclusion") != conclusion
+            or receipt.get("config_raw_sha256") != config_sha256
+        ):
+            raise RunSlotError(
+                f"run-evidence receipt for {previous_slot} differs from GitHub Actions history"
+            )
     if slot in previous:
         raise RunSlotError(f"training slot {slot} was already attempted")
     required_prior = {
@@ -120,9 +165,17 @@ def main(argv=None):
     parser.add_argument("--run-attempt", required=True, type=int)
     parser.add_argument("--ref", required=True)
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--admission-record", type=Path)
     args = parser.parse_args(argv)
     try:
         history = json.load(sys.stdin)
+        run_evidence = None
+        if args.admission_record is not None:
+            metadata = args.admission_record.lstat()
+            if args.admission_record.is_symlink() or not args.admission_record.is_file() or metadata.st_size > 1024 * 1024:
+                raise RunSlotError("admission record must be a regular file no larger than 1 MiB")
+            admission = json.loads(args.admission_record.read_text(encoding="utf-8"))
+            run_evidence = admission.get("run_evidence") if isinstance(admission, dict) else None
         result = verify_run_slot(
             slot=args.slot,
             config_sha256=args.config_sha256,
@@ -131,8 +184,9 @@ def main(argv=None):
             ref=args.ref,
             current_run_id=args.run_id,
             workflow_runs=history,
+            run_evidence=run_evidence,
         )
-    except (OSError, json.JSONDecodeError, RunSlotError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, KeyError, RunSlotError) as error:
         print(f"training run-slot admission: {error}", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))

@@ -32,6 +32,14 @@ native backend, independent numerical parity, a measured benefit, and an
 authorized resource budget. See the [TASK 006-D3 compute readiness report](reports/TASK-006-D3-COMPUTE-READINESS.md)
 for the current measurements and remaining gates.
 
+The owner conditionally authorized a separate 180-second cumulative-runtime
+ceiling for the frozen Objective A v4 program, with the same 90-second
+per-process cap and unchanged 8-billion lineage-work ceiling. That experiment-
+specific envelope remains provisional until independent review, exact-head
+Foundation CI, and admission gates pass. The general CPU Actions ceiling
+remains 120 seconds; this conditional Objective A v4 exception does not change
+general project limits.
+
 Do not weaken a meaningful model-quality objective solely to fit GitHub Actions. First measure whether the limiting factor is throughput, duration, peak memory, architecture, dataset coverage, or another constraint. Investigate numerical, architectural, optimizer, and dataset defects independently; moving a workload does not fix those defects.
 
 ## Adaptive compute and remote training

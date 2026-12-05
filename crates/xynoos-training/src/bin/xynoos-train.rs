@@ -76,6 +76,8 @@ struct ScoreValidationArgs {
 struct Args {
     command: CommandKind,
     config: Option<PathBuf>,
+    admission_record: Option<PathBuf>,
+    run_slot: Option<String>,
     root: PathBuf,
     detached: bool,
     approve_resource_policy: bool,
@@ -395,6 +397,28 @@ fn dispatch(args: Args) -> Result<(), i32> {
                 args.authorize_training_run,
             )
             .map_err(report)?;
+            if matches!(args.command, CommandKind::Run | CommandKind::Resume)
+                && prepared.dataset_id == OBJECTIVE_A_V4_DATASET_ID
+            {
+                let admission_record = args.admission_record.as_deref().ok_or_else(|| {
+                    report("Objective A v4 requires --admission-record".to_owned())
+                })?;
+                let run_slot = args
+                    .run_slot
+                    .as_deref()
+                    .ok_or_else(|| report("Objective A v4 requires --run-slot".to_owned()))?;
+                validate_current_training_workflow_context(
+                    run_slot,
+                    &prepared.source_repository_id,
+                )
+                .map_err(report)?;
+                validate_objective_a_admission_record(admission_record, &prepared, run_slot)
+                    .map_err(report)?;
+            } else if args.admission_record.is_some() || args.run_slot.is_some() {
+                return Err(report(
+                    "--admission-record and --run-slot are reserved for Objective A v4".to_owned(),
+                ));
+            }
             check_root_state(&args.root, &prepared, args.command).map_err(report)?;
             if matches!(args.command, CommandKind::Run | CommandKind::Resume)
                 && live_run_lock(&args.root).map_err(report)?
@@ -794,6 +818,8 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
         _ => return Err("unknown command".into()),
     };
     let mut config = None;
+    let mut admission_record = None;
+    let mut run_slot = None;
     let mut root = None;
     let mut detached = false;
     let mut approve_resource_policy = false;
@@ -824,6 +850,22 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
                 root = Some(PathBuf::from(
                     args.get(index).ok_or("missing --artifact-root value")?,
                 ));
+            }
+            "--admission-record"
+                if admission_record.is_none()
+                    && matches!(command, CommandKind::Run | CommandKind::Resume) =>
+            {
+                index += 1;
+                admission_record = Some(PathBuf::from(
+                    args.get(index).ok_or("missing --admission-record value")?,
+                ));
+            }
+            "--run-slot"
+                if run_slot.is_none()
+                    && matches!(command, CommandKind::Run | CommandKind::Resume) =>
+            {
+                index += 1;
+                run_slot = Some(args.get(index).ok_or("missing --run-slot value")?.clone());
             }
             "--detach"
                 if !detached && matches!(command, CommandKind::Run | CommandKind::Resume) =>
@@ -1068,6 +1110,8 @@ fn parse_args(args: Vec<String>) -> CliResult<Args> {
     Ok(Args {
         command,
         config,
+        admission_record,
+        run_slot,
         root,
         detached,
         approve_resource_policy,
@@ -1180,6 +1224,205 @@ fn validate_training_resource_envelope(
         });
     }
     Ok(())
+}
+
+fn validate_training_workflow_context(
+    run_slot: &str,
+    repository_id: &str,
+    github_actions: Option<&str>,
+    event_name: Option<&str>,
+    git_ref: Option<&str>,
+    workflow_ref: Option<&str>,
+    run_attempt: Option<&str>,
+    run_id: Option<&str>,
+    environment_slot: Option<&str>,
+) -> CliResult<()> {
+    let expected_workflow_ref =
+        format!("{repository_id}/.github/workflows/train-cpu.yml@refs/heads/main");
+    if github_actions != Some("true")
+        || event_name != Some("workflow_dispatch")
+        || git_ref != Some("refs/heads/main")
+        || workflow_ref != Some(expected_workflow_ref.as_str())
+        || run_attempt != Some("1")
+        || !run_id.is_some_and(|value| {
+            !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        || environment_slot != Some(run_slot)
+        || !matches!(
+            run_slot,
+            "qualification-1" | "qualification-2" | "qualification-3" | "first-training"
+        )
+    {
+        return Err(
+            "Objective A v4 training is restricted to its admitted main-branch workflow dispatch"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_current_training_workflow_context(
+    run_slot: &str,
+    repository_id: &str,
+) -> CliResult<()> {
+    let github_actions = env::var("GITHUB_ACTIONS").ok();
+    let event_name = env::var("GITHUB_EVENT_NAME").ok();
+    let git_ref = env::var("GITHUB_REF").ok();
+    let workflow_ref = env::var("GITHUB_WORKFLOW_REF").ok();
+    let run_attempt = env::var("GITHUB_RUN_ATTEMPT").ok();
+    let run_id = env::var("GITHUB_RUN_ID").ok();
+    let environment_slot = env::var("XYNOOS_RUN_SLOT").ok();
+    validate_training_workflow_context(
+        run_slot,
+        repository_id,
+        github_actions.as_deref(),
+        event_name.as_deref(),
+        git_ref.as_deref(),
+        workflow_ref.as_deref(),
+        run_attempt.as_deref(),
+        run_id.as_deref(),
+        environment_slot.as_deref(),
+    )
+}
+
+fn require_admission_conditions(admission: &Value, run_slot: &str) -> CliResult<()> {
+    if !matches!(
+        run_slot,
+        "qualification-1" | "qualification-2" | "qualification-3" | "first-training"
+    ) {
+        return Err("Objective A v4 admission slot is invalid".into());
+    }
+    const QUALIFICATION_CONDITIONS: &[&str] = &[
+        "accepted_source_sha_confirmed",
+        "aggregate_experiment_budget_approved",
+        "dataset_tokenizer_verified",
+        "engine_accepted_by_owner",
+        "exact_head_foundation_ci_passed",
+        "external_recovery_exercise_passed",
+        "immutable_configuration_verified",
+        "independent_review_completed",
+        "private_checkpoint_destination_approved",
+        "resource_policy_approved",
+        "scientific_protocol_accepted",
+        "synthetic_recovery_exercise_authorized",
+        "three_workload_qualifications_authorized",
+    ];
+    const FIRST_TRAINING_CONDITIONS: &[&str] = &[
+        "accepted_source_sha_confirmed",
+        "aggregate_experiment_budget_approved",
+        "dataset_tokenizer_verified",
+        "engine_accepted_by_owner",
+        "exact_head_foundation_ci_passed",
+        "external_recovery_exercise_passed",
+        "first_training_dispatch_authorized",
+        "immutable_configuration_verified",
+        "independent_review_completed",
+        "private_checkpoint_destination_approved",
+        "resource_policy_approved",
+        "scientific_protocol_accepted",
+        "synthetic_recovery_exercise_authorized",
+        "three_workload_qualifications_authorized",
+        "three_workload_qualifications_passed",
+    ];
+    let required = if run_slot == "first-training" {
+        FIRST_TRAINING_CONDITIONS
+    } else {
+        QUALIFICATION_CONDITIONS
+    };
+    let conditions = admission
+        .get("conditions")
+        .and_then(Value::as_object)
+        .ok_or("training admission conditions are missing")?;
+    for name in required {
+        let condition = conditions
+            .get(*name)
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("training admission condition is missing: {name}"))?;
+        if condition.get("passed").and_then(Value::as_bool) != Some(true)
+            || condition
+                .get("evidence")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            || !condition
+                .get("evidence_ref")
+                .and_then(Value::as_str)
+                .is_some_and(|reference| {
+                    [
+                        "github-actions:",
+                        "human-review:",
+                        "owner-instruction:",
+                        "private-store:",
+                        "repository:",
+                        "review-session:",
+                    ]
+                    .iter()
+                    .any(|prefix| reference.starts_with(prefix))
+                })
+        {
+            return Err(format!(
+                "training admission condition is not evidenced: {name}"
+            ));
+        }
+    }
+    if run_slot == "first-training"
+        && admission.get("admission_status").and_then(Value::as_str) != Some("ready")
+    {
+        return Err("first-training admission record is not ready".into());
+    }
+    Ok(())
+}
+
+fn validate_objective_a_admission_record(
+    record_path: &Path,
+    prepared: &Prepared,
+    run_slot: &str,
+) -> CliResult<()> {
+    let record_path = canonicalize_non_symlink(record_path)
+        .map_err(|error| format!("admission record path: {error}"))?;
+    let metadata = fs::symlink_metadata(&record_path)
+        .map_err(|error| format!("admission record metadata: {error}"))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 1024 * 1024 {
+        return Err("admission record must be a regular file no larger than 1 MiB".into());
+    }
+    let raw = read_bounded(&record_path, 1024 * 1024)?;
+    let admission: Value =
+        serde_json::from_slice(&raw).map_err(|_| "training admission record is invalid JSON")?;
+    if admission.get("schema_version").and_then(Value::as_u64) != Some(2) {
+        return Err("training admission record has an unsupported schema".into());
+    }
+    let experiment = admission
+        .get("experiment")
+        .and_then(Value::as_object)
+        .ok_or("training admission experiment identity is missing")?;
+    if experiment.get("config_path").and_then(Value::as_str)
+        != Some("task006-objective-a-v4-run.json")
+        || experiment.get("config_raw_sha256").and_then(Value::as_str)
+            != Some(hex(&prepared.config_sha256).as_str())
+        || experiment
+            .get("config_typed_sha256")
+            .and_then(Value::as_str)
+            != Some(hex(&prepared.config.digest(&prepared.identity)).as_str())
+        || experiment.get("experiment_id").and_then(Value::as_str)
+            != Some(prepared.experiment_id.as_str())
+        || experiment.get("model_id").and_then(Value::as_str) != Some("xynoos-cyber-0.1")
+        || experiment.get("source_revision").and_then(Value::as_str)
+            != Some(prepared.source_revision.as_str())
+        || experiment.get("dataset_id").and_then(Value::as_str)
+            != Some(prepared.dataset_id.as_str())
+        || experiment
+            .get("dataset_manifest_sha256")
+            .and_then(Value::as_str)
+            != Some(hex(&prepared.identity.dataset_manifest_sha256()).as_str())
+        || experiment.get("tokenizer_sha256").and_then(Value::as_str)
+            != Some(hex(&prepared.identity.tokenizer_sha256()).as_str())
+        || admission.get("accepted_source_sha").and_then(Value::as_str)
+            != Some(prepared.source_revision.as_str())
+    {
+        return Err(
+            "training admission identity differs from the prepared Objective A v4 run".into(),
+        );
+    }
+    require_admission_conditions(&admission, run_slot)
 }
 
 fn require_program_work_for_dataset(dataset_id: &str, has_program_work: bool) -> CliResult<()> {
@@ -1867,7 +2110,8 @@ fn detach(args: &Args, config: &Path, experiment_id: &str) -> Result<(), i32> {
         .map_err(|error| report(format!("runtime stderr: {error}")))?;
     let executable =
         env::current_exe().map_err(|error| report(format!("current executable: {error}")))?;
-    let mut child = Command::new("setsid")
+    let mut command = Command::new("setsid");
+    command
         .arg(executable)
         .arg(if args.command == CommandKind::Resume {
             "resume"
@@ -1877,7 +2121,14 @@ fn detach(args: &Args, config: &Path, experiment_id: &str) -> Result<(), i32> {
         .arg("--config")
         .arg(config)
         .arg("--artifact-root")
-        .arg(&args.root)
+        .arg(&args.root);
+    if let Some(admission_record) = &args.admission_record {
+        command.arg("--admission-record").arg(admission_record);
+    }
+    if let Some(run_slot) = &args.run_slot {
+        command.arg("--run-slot").arg(run_slot);
+    }
+    let mut child = command
         .args(
             args.approve_resource_policy
                 .then_some("--approve-resource-policy"),
@@ -3163,7 +3414,7 @@ fn report(error: impl std::fmt::Display) -> i32 {
 
 fn print_help() {
     eprintln!(
-        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate|score-validation> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--approve-resource-policy --authorize-training-run] [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]\n  score-validation: --config IMMUTABLE.json --checkpoint-sha256 HEX --tokenizer-sha256 HEX --task-index-sha256 HEX [--work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
+        "xynoos-train <validate|run|resume|status|stop|inspect-checkpoint|generate|score-validation> --artifact-root ABSOLUTE_DIR [--config IMMUTABLE.json]\n  run/resume: --config IMMUTABLE.json [--approve-resource-policy --authorize-training-run] [--admission-record JSON --run-slot SLOT] [--detach]\n  generate: --config IMMUTABLE.json --prompt TEXT --max-tokens N --seed N --checkpoint-sha256 HEX --tokenizer-sha256 HEX [--temperature F32 --top-k N --work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]\n  score-validation: --config IMMUTABLE.json --checkpoint-sha256 HEX --tokenizer-sha256 HEX --task-index-sha256 HEX [--work-limit N --memory-limit-bytes N --runtime-limit-seconds N --context-limit N (max 48)]"
     );
 }
 
@@ -3274,6 +3525,103 @@ mod tests {
         .unwrap();
         assert!(parsed.approve_resource_policy);
         assert!(parsed.authorize_training_run);
+    }
+
+    #[test]
+    fn objective_a_native_run_rejects_unapproved_admission_state() {
+        let direct_local_invocation = parse_args(vec![
+            "run".into(),
+            "--config".into(),
+            "task006-objective-a-v4-run.json".into(),
+            "--artifact-root".into(),
+            "/tmp/xynoos-direct-local-run".into(),
+            "--admission-record".into(),
+            "docs/reports/TASK-006-U-TRAINING-ADMISSION.json".into(),
+            "--run-slot".into(),
+            "qualification-1".into(),
+            "--approve-resource-policy".into(),
+            "--authorize-training-run".into(),
+        ])
+        .unwrap();
+        assert!(direct_local_invocation.approve_resource_policy);
+        assert!(direct_local_invocation.authorize_training_run);
+        let admission: Value = serde_json::from_str(include_str!(
+            "../../../../docs/reports/TASK-006-U-TRAINING-ADMISSION.json"
+        ))
+        .unwrap();
+        assert!(
+            require_admission_conditions(&admission, "qualification-1")
+                .unwrap_err()
+                .contains("not evidenced")
+        );
+        assert!(
+            validate_training_workflow_context(
+                "qualification-1",
+                "samuelindra123/xynoos-cyber-model",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap_err()
+            .contains("restricted to its admitted main-branch workflow")
+        );
+    }
+
+    #[test]
+    fn objective_a_native_run_requires_the_exact_main_workflow_context() {
+        assert!(
+            validate_training_workflow_context(
+                "qualification-1",
+                "samuelindra123/xynoos-cyber-model",
+                Some("true"),
+                Some("workflow_dispatch"),
+                Some("refs/heads/main"),
+                Some("samuelindra123/xynoos-cyber-model/.github/workflows/train-cpu.yml@refs/heads/main"),
+                Some("1"),
+                Some("123456789"),
+                Some("qualification-1"),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_training_workflow_context(
+                "qualification-1",
+                "samuelindra123/xynoos-cyber-model",
+                Some("true"),
+                Some("workflow_dispatch"),
+                Some("refs/heads/main"),
+                Some("samuelindra123/xynoos-cyber-model/.github/workflows/train-cpu.yml@refs/heads/main"),
+                Some("2"),
+                Some("123456789"),
+                Some("qualification-1"),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn v4_cli_arguments_carry_admission_record_and_finite_slot() {
+        let parsed = parse_args(vec![
+            "run".into(),
+            "--config".into(),
+            "config.json".into(),
+            "--artifact-root".into(),
+            "/tmp/xynoos-admission-test".into(),
+            "--admission-record".into(),
+            "/tmp/admission.json".into(),
+            "--run-slot".into(),
+            "qualification-1".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.admission_record.as_deref(),
+            Some(Path::new("/tmp/admission.json"))
+        );
+        assert_eq!(parsed.run_slot.as_deref(), Some("qualification-1"));
     }
 
     fn scope_limits(

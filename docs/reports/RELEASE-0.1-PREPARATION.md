@@ -44,7 +44,7 @@ uncreated. It does not assert capability or publication.
 - **Code vs. weight/dataset licensing:** Repository source code is Apache-2.0 (`LICENSE`). Model weights (`xynoos-cyber-0.1`) and synthetic dataset (`task006-objective-a-v4`) require separate explicit owner licensing/provenance approval prior to public distribution.
 - **Exclusion invariant:** Optimizer journals, private recovery checkpoints, credentials, and private/hidden evaluation artifacts must never be published.
 - **Draft reproduction command (post-acceptance):**
-  `xynoos-train run --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root>`
+  `xynoos-train run --config task006-objective-a-v4-run.json --artifact-root <approved-private-artifact-root> --admission-record <admission.json> --run-slot <qualification-1|qualification-2|qualification-3|first-training>`
   followed by native inference verification:
   `xynoos-train infer --checkpoint <qualified-checkpoint> --prompt "..."`
 - **Draft release tag & title:** `v0.1.0` — `XYNOOS Cyber 0.1 (Experimental Synthetic Parity Release)` (tag creation and publication blocked until learning qualification, trained-weight inference, and owner publication approval pass).

@@ -11,11 +11,43 @@ def run(slot, run_id, *, event="workflow_dispatch", title=None):
         "event": event,
         "display_title": title or f"XYNOOS Objective A v4 {slot} {'a' * 64}",
         "conclusion": "success",
+        "head_sha": "c" * 40,
+        "run_attempt": 1,
     }
 
 
 class TrainingWorkflowSlotsTests(unittest.TestCase):
     def verify(self, history, **overrides):
+        current_run_id = overrides.get("current_run_id", "99")
+        run_evidence = []
+        for item in history:
+            if str(item.get("id", "")) == current_run_id:
+                continue
+            title = item.get("display_title", "")
+            matched_slot = next(
+                (
+                    candidate
+                    for candidate in (
+                        "qualification-1",
+                        "qualification-2",
+                        "qualification-3",
+                        "first-training",
+                    )
+                    if title.startswith(f"XYNOOS Objective A v4 {candidate} ")
+                ),
+                None,
+            )
+            if matched_slot is not None:
+                run_evidence.append(
+                    {
+                        "run_id": str(item["id"]),
+                        "run_slot": matched_slot,
+                        "run_attempt": item.get("run_attempt", 1),
+                        "head_sha": item.get("head_sha", "c" * 40),
+                        "conclusion": item.get("conclusion"),
+                        "config_raw_sha256": "a" * 64,
+                    }
+                )
         values = {
             "slot": "qualification-1",
             "config_sha256": "a" * 64,
@@ -24,6 +56,7 @@ class TrainingWorkflowSlotsTests(unittest.TestCase):
             "ref": "refs/heads/main",
             "current_run_id": "99",
             "workflow_runs": {"workflow_runs": history},
+            "run_evidence": run_evidence,
         }
         values.update(overrides)
         return verify_run_slot(**values)
@@ -106,6 +139,22 @@ class TrainingWorkflowSlotsTests(unittest.TestCase):
             self.verify([failed], slot="qualification-2")
         with self.assertRaisesRegex(RunSlotError, "requires successful prior slot"):
             self.verify([], slot="first-training")
+
+    def test_prior_run_must_have_a_receipt_bound_to_github_metadata(self):
+        previous = run("qualification-1", 10)
+        with self.assertRaisesRegex(RunSlotError, "does not match GitHub"):
+            self.verify([previous], slot="qualification-2", run_evidence=[])
+
+        receipt = {
+            "run_id": "10",
+            "run_slot": "qualification-1",
+            "run_attempt": 1,
+            "head_sha": "d" * 40,
+            "conclusion": "success",
+            "config_raw_sha256": "a" * 64,
+        }
+        with self.assertRaisesRegex(RunSlotError, "differs from GitHub"):
+            self.verify([previous], slot="qualification-2", run_evidence=[receipt])
 
 
 if __name__ == "__main__":

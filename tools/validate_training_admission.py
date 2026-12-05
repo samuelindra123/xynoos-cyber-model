@@ -35,6 +35,54 @@ REQUIRED_CONDITIONS = frozenset(
         "three_workload_qualifications_passed",
     }
 )
+RUN_EVIDENCE_FIELDS = frozenset(
+    {
+        "checkpoint_sha256",
+        "config_raw_sha256",
+        "conclusion",
+        "head_sha",
+        "optimizer_updates",
+        "private_manifest_sha256",
+        "program_work_units",
+        "run_attempt",
+        "run_id",
+        "run_slot",
+        "runtime_ns",
+        "supervised_targets",
+    }
+)
+RUN_SLOTS = {
+    "qualification-1": 1,
+    "qualification-2": 2,
+    "qualification-3": 3,
+    "first-training": 4,
+}
+SUCCESSFUL_CONCLUSION = "success"
+KNOWN_CONCLUSIONS = frozenset(
+    {
+        "action_required",
+        "cancelled",
+        "failure",
+        "neutral",
+        "skipped",
+        "stale",
+        "startup_failure",
+        "success",
+        "timed_out",
+    }
+)
+EVIDENCE_PREFIXES = (
+    "github-actions:",
+    "human-review:",
+    "owner-instruction:",
+    "private-store:",
+    "repository:",
+    "review-session:",
+)
+QUALIFICATION_CONDITIONS = REQUIRED_CONDITIONS - {
+    "first_training_dispatch_authorized",
+    "three_workload_qualifications_passed",
+}
 
 
 class AdmissionRecordError(ValueError):
@@ -117,9 +165,11 @@ def _expect(condition, message):
         raise AdmissionRecordError(message)
 
 
-def verify_record(record_path):
+def verify_record(record_path, phase="status", *, allow_test_evidence=False):
+    if phase not in {"status", "qualification", "first-training"}:
+        raise AdmissionRecordError("unsupported admission phase")
     _, record = _read_json(record_path, 1024 * 1024)
-    _expect(isinstance(record, dict) and record.get("schema_version") == 1, "unsupported admission schema")
+    _expect(isinstance(record, dict) and record.get("schema_version") == 2, "unsupported admission schema")
     _expect(
         set(record)
         == {
@@ -130,6 +180,7 @@ def verify_record(record_path):
             "experiment",
             "observed",
             "private_storage",
+            "run_evidence",
             "schema_version",
         },
         "admission fields differ from schema",
@@ -239,9 +290,28 @@ def verify_record(record_path):
     _expect(isinstance(conditions, dict) and set(conditions) == REQUIRED_CONDITIONS, "admission conditions are missing or unexpected")
     blocking = []
     for name, value in conditions.items():
-        _expect(isinstance(value, dict) and set(value) == {"evidence", "passed"}, f"condition {name} has invalid fields")
+        _expect(
+            isinstance(value, dict)
+            and set(value) == {"evidence", "evidence_ref", "passed"},
+            f"condition {name} has invalid fields",
+        )
         _expect(isinstance(value["passed"], bool), f"condition {name} must have a boolean result")
         _expect(isinstance(value["evidence"], str) and bool(value["evidence"].strip()), f"condition {name} requires evidence or a pending reason")
+        evidence_ref = value["evidence_ref"]
+        _expect(isinstance(evidence_ref, str) and bool(evidence_ref.strip()), f"condition {name} requires an evidence reference")
+        if value["passed"]:
+            _expect(
+                evidence_ref.startswith(EVIDENCE_PREFIXES)
+                or (allow_test_evidence and evidence_ref.startswith("test-fixture:")),
+                f"passed condition {name} requires a typed evidence reference",
+            )
+        else:
+            _expect(
+                evidence_ref.startswith("pending:")
+                or evidence_ref.startswith(EVIDENCE_PREFIXES)
+                or (allow_test_evidence and evidence_ref.startswith("test-fixture:")),
+                f"pending condition {name} requires a typed pending reference",
+            )
         if not value["passed"]:
             blocking.append(name)
 
@@ -268,6 +338,85 @@ def verify_record(record_path):
     )
     for name, value in observed.items():
         _expect(isinstance(value, int) and not isinstance(value, bool) and value >= 0, f"observed {name} must be a nonnegative integer")
+
+    run_evidence = record["run_evidence"]
+    _expect(isinstance(run_evidence, list), "run_evidence must be a list")
+    receipts = {}
+    receipt_ids = set()
+    for receipt in run_evidence:
+        _expect(isinstance(receipt, dict) and set(receipt) == RUN_EVIDENCE_FIELDS, "run-evidence fields differ from schema")
+        slot = receipt["run_slot"]
+        _expect(isinstance(slot, str) and slot in RUN_SLOTS, "run evidence has an unknown training slot")
+        _expect(slot not in receipts, "run evidence repeats a finite training slot")
+        receipts[slot] = receipt
+        run_id = receipt["run_id"]
+        _expect(isinstance(run_id, str) and run_id.isdecimal(), "run evidence ID must be decimal text")
+        _expect(run_id not in receipt_ids, "run evidence repeats a workflow run ID")
+        receipt_ids.add(run_id)
+        _expect(
+            isinstance(receipt["run_attempt"], int)
+            and not isinstance(receipt["run_attempt"], bool)
+            and receipt["run_attempt"] == 1,
+            "workflow reruns are not permitted in run evidence",
+        )
+        _expect(isinstance(receipt["head_sha"], str) and HEX_40.fullmatch(receipt["head_sha"]) is not None, "run evidence head SHA is malformed")
+        _expect(receipt["config_raw_sha256"] == experiment["config_raw_sha256"], "run evidence config SHA differs from admission")
+        _expect(isinstance(receipt["conclusion"], str) and receipt["conclusion"] in KNOWN_CONCLUSIONS, "run evidence conclusion is invalid")
+        for field in ("program_work_units", "runtime_ns", "optimizer_updates", "supervised_targets"):
+            _expect(isinstance(receipt[field], int) and not isinstance(receipt[field], bool) and receipt[field] >= 0, f"run evidence {field} must be a nonnegative integer")
+        for field in ("checkpoint_sha256", "private_manifest_sha256"):
+            digest = receipt[field]
+            _expect(digest is None or (isinstance(digest, str) and HEX_64.fullmatch(digest) is not None), f"run evidence {field} is malformed")
+        if receipt["conclusion"] == SUCCESSFUL_CONCLUSION:
+            _expect(receipt["program_work_units"] > 0 and receipt["runtime_ns"] > 0, "successful run evidence requires positive work and runtime")
+            _expect(receipt["optimizer_updates"] == first["max_successful_updates"], "successful run evidence has an incomplete update schedule")
+            _expect(receipt["supervised_targets"] == first["supervised_targets"], "successful run evidence has the wrong supervised-target count")
+            _expect(receipt["checkpoint_sha256"] is not None, "successful run evidence requires a final checkpoint digest")
+            _expect(receipt["private_manifest_sha256"] is not None, "successful run evidence requires a private-store manifest digest")
+        _expect(receipt["program_work_units"] <= first["max_program_work_units"], "run evidence exceeds the per-run program-work cap")
+        _expect(receipt["runtime_ns"] <= first["max_cumulative_runtime_seconds"] * 1_000_000_000, "run evidence exceeds the per-run runtime cap")
+
+    ordered_slots = sorted(receipts, key=RUN_SLOTS.__getitem__)
+    _expect(ordered_slots == list(receipts), "run evidence must be recorded in slot order")
+    for slot, required_prior in (
+        ("qualification-2", ("qualification-1",)),
+        ("qualification-3", ("qualification-1", "qualification-2")),
+        ("first-training", ("qualification-1", "qualification-2", "qualification-3")),
+    ):
+        if slot in receipts:
+            _expect(
+                all(
+                    prior in receipts and receipts[prior]["conclusion"] == SUCCESSFUL_CONCLUSION
+                    for prior in required_prior
+                ),
+                f"run evidence slot {slot} lacks successful required prior slots",
+            )
+
+    qualification_receipts = [
+        receipts[slot] for slot in receipts if slot.startswith("qualification-")
+    ]
+    official_receipts = [
+        receipts[slot] for slot in receipts if slot == "first-training"
+    ]
+    derived_observed = {
+        "qualification_runs_attempted": len(qualification_receipts),
+        "qualification_runs_completed": sum(r["conclusion"] == SUCCESSFUL_CONCLUSION for r in qualification_receipts),
+        "qualification_program_work_units": sum(r["program_work_units"] for r in qualification_receipts),
+        "qualification_runtime_ns": sum(r["runtime_ns"] for r in qualification_receipts),
+        "qualification_optimizer_updates": sum(r["optimizer_updates"] for r in qualification_receipts),
+        "qualification_checkpoints": sum(r["checkpoint_sha256"] is not None for r in qualification_receipts),
+        "first_training_dispatches": len(official_receipts),
+        "first_training_program_work_units": sum(r["program_work_units"] for r in official_receipts),
+        "first_training_runtime_ns": sum(r["runtime_ns"] for r in official_receipts),
+        "first_training_optimizer_updates": sum(r["optimizer_updates"] for r in official_receipts),
+        "trained_checkpoints": sum(r["conclusion"] == SUCCESSFUL_CONCLUSION and r["checkpoint_sha256"] is not None for r in official_receipts),
+    }
+    derived_observed["objective_a_optimizer_updates"] = (
+        derived_observed["qualification_optimizer_updates"]
+        + derived_observed["first_training_optimizer_updates"]
+    )
+    for name, value in derived_observed.items():
+        _expect(observed[name] == value, f"observed {name} differs from the bound run receipts")
     _expect(observed["qualification_runs_attempted"] <= qualification["run_count"], "qualification attempt count exceeds its authorization")
     _expect(observed["qualification_runs_completed"] <= observed["qualification_runs_attempted"], "completed qualification runs exceed attempted runs")
     _expect(observed["first_training_dispatches"] <= 1, "first-training dispatch count exceeds its one-run authorization")
@@ -389,12 +538,24 @@ def verify_record(record_path):
         _expect(all(conditions[name]["passed"] for name in prerequisites), "first-training authorization requires every admission prerequisite")
     expected_status = "ready" if not blocking else "blocked"
     _expect(record.get("admission_status") == expected_status, "admission status does not match its conditions")
+    phase_conditions = (
+        REQUIRED_CONDITIONS
+        if phase == "first-training" or phase == "status"
+        else QUALIFICATION_CONDITIONS
+    )
+    phase_blocking = sorted(
+        name for name in phase_conditions if not conditions[name]["passed"]
+    )
+    phase_status = "ready" if not phase_blocking else "blocked"
     return {
         "admission_status": expected_status,
         "blocking_conditions": sorted(blocking),
         "experiment_id": experiment["experiment_id"],
         "identity_verified": True,
         "observed": observed,
+        "phase": phase,
+        "phase_blocking_conditions": phase_blocking,
+        "phase_status": phase_status,
         "source_revision": experiment["source_revision"],
     }
 
@@ -402,14 +563,20 @@ def verify_record(record_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", nargs="?", type=Path, default=DEFAULT_RECORD)
+    parser.add_argument(
+        "--phase",
+        choices=("status", "qualification", "first-training"),
+        default="status",
+        help="required gate set; qualification can be ready before its results exist",
+    )
     args = parser.parse_args(argv)
     try:
-        result = verify_record(args.record)
+        result = verify_record(args.record, phase=args.phase)
     except (OSError, TypeError, KeyError, AdmissionRecordError) as error:
         print(f"training admission record: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
-    return 0 if result["admission_status"] == "ready" else 2
+    return 0 if result["phase_status"] == "ready" else 2
 
 
 if __name__ == "__main__":
