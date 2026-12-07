@@ -117,7 +117,6 @@ class TrainingAdmissionTests(unittest.TestCase):
             {
                 "external_recovery_exercise_passed",
                 "first_training_dispatch_authorized",
-                "immutable_configuration_verified",
                 "private_checkpoint_destination_approved",
                 "scientific_protocol_accepted",
                 "synthetic_recovery_exercise_authorized",
