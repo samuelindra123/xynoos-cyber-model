@@ -31,7 +31,7 @@
       "passed": true
     },
     "dataset_tokenizer_verified": {
-      "evidence": "This gate covers dataset and tokenizer identity only: their IDs and artifact hashes in TASK-006-I-V4-EXPERIMENT-BUNDLE.md remain unchanged by the accepted-source rebind. That earlier bundle does not attest the current source or configuration identity. The current source, raw and native configuration digests, and local native validation are recorded in AUTONOMOUS-FIRST-LEARNING-STATE.md; hosted validation of the exact tracked config pair is still pending.",
+      "evidence": "This gate covers dataset and tokenizer identity only: their IDs and artifact hashes in TASK-006-I-V4-EXPERIMENT-BUNDLE.md remain unchanged by the accepted-source rebind. That earlier bundle does not attest the current source or configuration identity. The current source, raw and native configuration digests, and successful hosted validation-only preflight of the exact tracked pair are recorded in AUTONOMOUS-FIRST-LEARNING-STATE.md.",
       "evidence_ref": "repository:docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md",
       "passed": true
     },
@@ -56,9 +56,9 @@
       "passed": false
     },
     "immutable_configuration_verified": {
-      "evidence": "Native non-training validation passed for source caf4cea7ec0473f04919a924574f08826c0216b1 with a temporary path-equivalent config. The tracked raw digest is 5ced1c127a053315b9f73f358d055984b268b6a15f8501da537d1e0a823f7366 and the native typed digest is a0613239432a706735524212f7452deebb1fe073d06db6f8beacb78bffd8a9bf; clean hosted validation of the tracked pair remains pending.",
-      "evidence_ref": "pending:hosted-validation-only-preflight",
-      "passed": false
+      "evidence": "Hosted validation-only preflight run 47872220365 succeeded on configuration revision bff2aa39da8ebfcd23a48ad8b1c9d1b9487e73ea and reported status valid for accepted source caf4cea7ec0473f04919a924574f08826c0216b1, raw config digest 5ced1c127a053315b9f73f358d055984b268b6a15f8501da537d1e0a823f7366, and native typed digest a0613239432a706735524212f7452deebb1fe073d06db6f8beacb78bffd8a9bf. Validation artifact SHA-256 is f521f4ef997b1f9c394cfec3cc88d8454ace3b4cf74113f07f53f35f074dcc41. Training execution was skipped.",
+      "evidence_ref": "github-actions:47872220365#head_sha=bff2aa39da8ebfcd23a48ad8b1c9d1b9487e73ea",
+      "passed": true
     },
     "independent_review_completed": {
       "evidence": "A separate read-only reviewer session examined the current admission remediation and follow-up Clippy refactor; it found no new defect. The private-store adapter remains an explicit fail-closed blocker. No GitHub approval was recorded.",
