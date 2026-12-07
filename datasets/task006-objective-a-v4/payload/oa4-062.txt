@@ -1,0 +1,1 @@
+parity2 n=136 case [=even

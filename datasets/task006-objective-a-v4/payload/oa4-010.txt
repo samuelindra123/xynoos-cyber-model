@@ -1,0 +1,1 @@
+parity2:240 case 8=even

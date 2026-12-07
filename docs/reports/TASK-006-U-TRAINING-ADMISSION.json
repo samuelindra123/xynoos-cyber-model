@@ -1,0 +1,145 @@
+{
+  "accepted_source_sha": null,
+  "admission_status": "blocked",
+  "budget": {
+    "first_training": {
+      "max_cumulative_runtime_seconds": 180,
+      "max_lineage_work_units": 8000000000,
+      "max_process_attempts": 2,
+      "max_program_work_units": 10000000000,
+      "max_runtime_per_process_seconds": 90,
+      "max_successful_updates": 14,
+      "max_update_attempts": 15,
+      "supervised_targets": 95
+    },
+    "qualification": {
+      "max_aggregate_cumulative_runtime_seconds": 540,
+      "max_aggregate_program_work_units": 30000000000,
+      "max_manifest_bytes_per_run": 33554432,
+      "run_count": 3
+    }
+  },
+  "conditions": {
+    "accepted_source_sha_confirmed": {
+      "evidence": "The consolidated candidate has not been merged; the accepted main SHA remains 32eca2b900c4f7a88294f7a24a5dfae0604ae798.",
+      "evidence_ref": "pending:post-merge-source-binding",
+      "passed": false
+    },
+    "aggregate_experiment_budget_approved": {
+      "evidence": "Owner instruction dated 2026-12-05 authorizes exactly three qualification runs capped at 30000000000 program-work units and 540 cumulative seconds, plus one conditional first run capped at 10000000000 units and 180 seconds.",
+      "evidence_ref": "owner-instruction:2026-12-05#section-2.D-2.E",
+      "passed": true
+    },
+    "dataset_tokenizer_verified": {
+      "evidence": "Native preflight and frozen manifest, task-index, tokenizer, and fit-record hashes are recorded in TASK-006-I-V4-EXPERIMENT-BUNDLE.md.",
+      "evidence_ref": "repository:docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md",
+      "passed": true
+    },
+    "engine_accepted_by_owner": {
+      "evidence": "Owner conditionally authorized acceptance and squash merge after qualifying independent reverification and exact-head CI. The last separate review failed; PR #36 remains draft and the requested Gemini 3.8 Flash High re-review is unavailable in this environment.",
+      "evidence_ref": "pending:independent-review-and-owner-merge",
+      "passed": false
+    },
+    "exact_head_foundation_ci_passed": {
+      "evidence": "Foundation CI run 47404960870 passed at exact candidate head 4ab4eb9e1d7657096ee6a337637aff567e9df321; the current defect-remediation changes do not yet have an exact-head CI result.",
+      "evidence_ref": "pending:remediation-head-foundation-ci",
+      "passed": false
+    },
+    "external_recovery_exercise_passed": {
+      "evidence": "No private destination is approved; no external checkpoint transfer or recovery exercise occurred.",
+      "evidence_ref": "pending:approved-private-destination-and-recovery",
+      "passed": false
+    },
+    "first_training_dispatch_authorized": {
+      "evidence": "Owner conditionally authorized one first-training run; the final accepted source/config hashes and remaining prerequisite gates are not yet bound to a dispatch.",
+      "evidence_ref": "pending:three-qualifications-and-final-hash-bound-authorization",
+      "passed": false
+    },
+    "immutable_configuration_verified": {
+      "evidence": "The tracked config was rebound to the reviewed source candidate and its raw hash was verified. The equivalent native typed-config probe passed with absolute data paths; clean hosted validation of the tracked config/source pair remains pending.",
+      "evidence_ref": "pending:post-merge-clean-checkout-native-config-identity",
+      "passed": false
+    },
+    "independent_review_completed": {
+      "evidence": "The last separate GPT-6 review failed on pinned-source mismatch, spoofable workflow environment, and run-receipt content binding. Commit 2e9be5b fixes source binding and authenticates the active GitHub run; receipt-to-private-manifest verification still requires an adapter. Gemini 3.8 Flash High is unavailable in this environment, so no qualifying re-review is recorded.",
+      "evidence_ref": "pending:separate-review-of-current-remediation",
+      "passed": false
+    },
+    "private_checkpoint_destination_approved": {
+      "evidence": "Drive inspection found no shared drive or matching XYNOOS folder; no private POSIX destination, credential scope, access list, or retention policy is approved.",
+      "evidence_ref": "pending:identified-approved-destination",
+      "passed": false
+    },
+    "resource_policy_approved": {
+      "evidence": "Owner instruction authorizes the Objective A v4 envelope only after independent reverification and exact-head Foundation CI; both are pending for the remediation head.",
+      "evidence_ref": "pending:independent-review-and-exact-head-ci",
+      "passed": false
+    },
+    "scientific_protocol_accepted": {
+      "evidence": "Owner conditionally accepted the frozen Objective A v4 objective; the required human quality review remains pending. Review inventory: TASK-006-D1-OBJECTIVE-A-V4-HUMAN-REVIEW-INVENTORY.md.",
+      "evidence_ref": "pending:human-quality-review",
+      "passed": false
+    },
+    "synthetic_recovery_exercise_authorized": {
+      "evidence": "Owner authorized local synthetic staging and recovery exercises, and the 28 existing transfer tests passed. An external private-store exercise remains blocked until a destination is identified and approved.",
+      "evidence_ref": "pending:approved-destination-for-synthetic-exercise",
+      "passed": false
+    },
+    "three_workload_qualifications_authorized": {
+      "evidence": "Owner instruction dated 2026-12-05 authorizes exactly three isolated Objective A v4 CPU qualification runs, conditional on all admission and private-persistence gates; the workflow will reserve three one-attempt slots.",
+      "evidence_ref": "owner-instruction:2026-12-05#section-2.D",
+      "passed": true
+    },
+    "three_workload_qualifications_passed": {
+      "evidence": "Three exact-provider workload qualification runs include optimizer updates and have not been authorized or run.",
+      "evidence_ref": "pending:qualification-runs-not-executed",
+      "passed": false
+    }
+  },
+  "experiment": {
+    "config_path": "task006-objective-a-v4-run.json",
+    "config_raw_sha256": "dbd0d235dc9bef90252a6e630f2ad0d18a8ffff31d2f29019746d6979548ab61",
+    "config_typed_sha256": "7452d48e4d30120204733340f538bcb1fa7327245ae715841012b113fc05c824",
+    "dataset_id": "c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523",
+    "dataset_manifest_sha256": "83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1",
+    "experiment_id": "xynoos-cyber-0.1-objective-a-v4-first-001",
+    "model_id": "xynoos-cyber-0.1",
+    "source_revision": "2e9be5bc02a0e6edcd0686bf312dfc0c5130ff49",
+    "task_index_sha256": "5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e",
+    "tokenizer_fit_record_sha256": "c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f",
+    "tokenizer_sha256": "b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73"
+  },
+  "observed": {
+    "first_training_dispatches": 0,
+    "first_training_optimizer_updates": 0,
+    "first_training_program_work_units": 0,
+    "first_training_runtime_ns": 0,
+    "objective_a_optimizer_updates": 0,
+    "private_external_transfer_events": 0,
+    "qualification_checkpoints": 0,
+    "qualification_optimizer_updates": 0,
+    "qualification_program_work_units": 0,
+    "qualification_runs_attempted": 0,
+    "qualification_runs_completed": 0,
+    "qualification_runtime_ns": 0,
+    "trained_checkpoints": 0
+  },
+  "private_storage": {
+    "backup_rule": null,
+    "cleanup_owner": null,
+    "credential_scope": null,
+    "destination_id": null,
+    "permitted_readers": [],
+    "posix_features": {
+      "atomic_same_filesystem_directory_rename": false,
+      "directory_fsync": false,
+      "file_fsync": false,
+      "flock": false
+    },
+    "provider": null,
+    "retention_days": null,
+    "revocation_procedure": null
+  },
+  "run_evidence": [],
+  "schema_version": 2
+}

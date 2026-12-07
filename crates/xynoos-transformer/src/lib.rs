@@ -7,8 +7,9 @@ mod init;
 
 use std::fmt;
 use xynoos_autograd::{
-    GradientBatch, ParameterId, ParameterSet, ReferenceTransformerBackward,
-    ReferenceTransformerEvaluation, ResourceLimits, TapeMetrics,
+    AdamW, AdamWStepMetrics, CandidateTrainingPolicy, GradientBatch, ParameterId, ParameterSet,
+    ReferenceTransformerBackward, ReferenceTransformerEvaluation, ReferenceTransformerForward,
+    ResourceLimits, TapeMetrics,
 };
 use xynoos_data::Batch;
 use xynoos_tensor::Tensor;
@@ -17,7 +18,7 @@ use xynoos_tokenizer::Tokenizer;
 pub use config::{Config, Error};
 pub use xynoos_autograd::{CandidateReferenceExperimentPolicy, ReferenceBatch};
 
-use config::{add, check_init_work};
+use config::{add, check_init_work, mul};
 use init::SplitMix;
 
 const BLOCK_NAMES: [&str; 9] = [
@@ -82,6 +83,12 @@ pub struct Transformer {
 }
 
 impl Transformer {
+    /// Return the deterministic parameter-registration work bound for a model config.
+    pub fn initialization_work_for(config: Config) -> Result<usize, Error> {
+        let count = config.parameter_count()?;
+        config.initialization_work(count)
+    }
+
     pub fn new(
         config: Config,
         tokenizer: &Tokenizer,
@@ -106,6 +113,36 @@ impl Transformer {
     ) -> Result<Self, Error> {
         Self::build(config, tokenizer, None, limits, |set, spec| {
             set.insert_generated(spec.shape(), |i| Ok(coordinate(spec, i)))?;
+            Ok(())
+        })
+    }
+
+    /// Construct a fixed model from checkpoint coordinates in canonical inventory order.
+    /// Every tensor length and value is checked before the parameter set is created.
+    pub fn from_parameter_values(
+        config: Config,
+        tokenizer: &Tokenizer,
+        limits: ResourceLimits,
+        values: &[Vec<f32>],
+    ) -> Result<Self, Error> {
+        config.parameter_count()?;
+        let entries = config.inventory_len()?;
+        if values.len() != entries {
+            return Err(Error::InvalidParameterValues);
+        }
+        for (index, coordinates) in values.iter().enumerate() {
+            let spec = spec_at(config, entries, index);
+            let expected = spec
+                .shape()
+                .iter()
+                .try_fold(1_usize, |count, &dimension| mul(count, dimension))?;
+            if coordinates.len() != expected || coordinates.iter().any(|value| !value.is_finite()) {
+                return Err(Error::InvalidParameterValues);
+            }
+        }
+        Self::build(config, tokenizer, None, limits, |set, spec| {
+            let coordinates = &values[spec.index()];
+            set.insert_generated(spec.shape(), |index| Ok(coordinates[index]))?;
             Ok(())
         })
     }
@@ -167,6 +204,30 @@ impl Transformer {
         &self.parameters
     }
 
+    /// Clear persistent gradients after an aborted optimizer boundary.
+    pub fn clear_gradients(&mut self) -> Result<(), Error> {
+        Ok(self.parameters.zero_grad()?)
+    }
+
+    pub fn optimizer_step(
+        &mut self,
+        optimizer: &mut AdamW,
+        learning_rate: f32,
+    ) -> Result<AdamWStepMetrics, Error> {
+        Ok(optimizer.step(&mut self.parameters, learning_rate)?)
+    }
+
+    /// Restore fixed-candidate weights before optimizer attachment.
+    pub fn restore_checkpoint_values(
+        &mut self,
+        values: &[Vec<f32>],
+        completed_updates: u64,
+    ) -> Result<(), Error> {
+        Ok(self
+            .parameters
+            .restore_candidate_values(values, completed_updates)?)
+    }
+
     pub fn inventory(&self) -> impl ExactSizeIterator<Item = (ParameterSpec, ParameterId)> + '_ {
         let entries = self.parameters.len();
         (0..entries).map(move |index| {
@@ -208,6 +269,34 @@ impl Transformer {
         )?))
     }
 
+    /// Run a native logits-only forward pass over one unpadded token sequence.
+    /// The reference kernels enforce token, context, work, and ledger limits.
+    /// The returned type exposes no backward or gradient operation.
+    pub fn forward_tokens(&self, input: &[u32]) -> Result<ForwardOutput<'_>, Error> {
+        let length = input.len();
+        if length == 0 || length > self.config.context {
+            return Err(Error::InvalidBatchShape);
+        }
+        self.preflight_forward_tokens(length)?;
+        let forward = ReferenceTransformerForward::record(
+            &self.parameters,
+            [1, length],
+            input,
+            self.config.vocabulary,
+            self.config.heads,
+            self.config.layers,
+        )?;
+        Ok(ForwardOutput(forward))
+    }
+
+    /// Check the same shape, work, and ledger admission used by token inference.
+    pub fn preflight_forward_tokens(&self, length: usize) -> Result<(), Error> {
+        if length == 0 || length > self.config.context {
+            return Err(Error::InvalidBatchShape);
+        }
+        self.preflight_batch([1, length])
+    }
+
     /// Evaluate exactly the authorized candidate at B=1 and T=32.
     /// Only this evaluation's complete backward pass receives the scoped ceiling.
     pub fn evaluate_candidate(
@@ -229,6 +318,77 @@ impl Transformer {
         Ok(Evaluation(
             ReferenceTransformerEvaluation::record_candidate(&self.parameters, batch, policy)?,
         ))
+    }
+
+    /// Consume one batch under the separate finite repeated-training policy.
+    /// An all-unsupervised batch is charged as input and returned without a
+    /// forward pass, matching the training lifecycle contract.
+    pub fn evaluate_candidate_training<'a>(
+        &'a self,
+        batch: &Batch,
+        policy: &mut CandidateTrainingPolicy,
+    ) -> Result<CandidateTrainingBatch<'a>, Error> {
+        if self.config != Config::RESEARCH_CANDIDATE {
+            return Err(Error::InvalidCandidateConfiguration {
+                actual: self.config,
+            });
+        }
+        if batch.shape() != CandidateReferenceExperimentPolicy::BATCH_SHAPE {
+            return Err(Error::InvalidCandidateBatchShape {
+                actual: batch.shape(),
+            });
+        }
+        let positions = batch.input().len();
+        if batch.target().len() != positions {
+            return Err(Error::InvalidBatchShape);
+        }
+        let valid = batch.valid_mask();
+        let loss = batch.loss_mask();
+        if valid.is_some_and(|mask| mask.len() != positions)
+            || loss.is_some_and(|mask| mask.len() != positions)
+        {
+            return Err(Error::InvalidBatchShape);
+        }
+        let mut consumed = 0_u64;
+        let mut supervised = 0_u64;
+        for index in 0..positions {
+            let is_valid = valid.is_none_or(|mask| mask[index] == 1);
+            if valid.is_some_and(|mask| mask[index] > 1) || loss.is_some_and(|mask| mask[index] > 1)
+            {
+                return Err(xynoos_autograd::AutogradError::InvalidMask { index }.into());
+            }
+            let is_supervised = loss.map_or(is_valid, |mask| mask[index] == 1);
+            if is_valid {
+                consumed = consumed.checked_add(1).ok_or(Error::InvalidBatchShape)?;
+            }
+            if is_supervised {
+                if !is_valid {
+                    return Err(xynoos_autograd::AutogradError::InvalidMask { index }.into());
+                }
+                supervised = supervised.checked_add(1).ok_or(Error::InvalidBatchShape)?;
+            }
+        }
+        policy.admit_microbatch(&self.parameters, batch.shape(), consumed, supervised)?;
+        if supervised == 0 {
+            return Ok(CandidateTrainingBatch::Skipped {
+                consumed_tokens: consumed,
+            });
+        }
+        let evaluation = self.evaluate_candidate(
+            ReferenceBatch {
+                shape: batch.shape(),
+                input: batch.input(),
+                target: batch.target(),
+                valid: batch.valid_mask(),
+                loss: batch.loss_mask(),
+            },
+            CandidateReferenceExperimentPolicy,
+        )?;
+        Ok(CandidateTrainingBatch::Evaluated {
+            evaluation,
+            consumed_tokens: consumed,
+            supervised_tokens: supervised,
+        })
     }
 
     fn preflight_batch(&self, shape: [usize; 2]) -> Result<(), Error> {
@@ -270,6 +430,35 @@ fn spec_at(config: Config, entries: usize, index: usize) -> ParameterSpec {
 /// A complete reference forward pass. Dropping it releases its tape charges.
 #[derive(Debug)]
 pub struct Evaluation<'a>(ReferenceTransformerEvaluation<'a>);
+
+/// Native inference view exposing logits and forward accounting only.
+#[derive(Debug)]
+pub struct ForwardOutput<'a>(ReferenceTransformerForward<'a>);
+
+impl ForwardOutput<'_> {
+    pub fn logits(&self) -> &Tensor {
+        self.0.logits()
+    }
+
+    pub fn metrics(&self) -> Result<TapeMetrics, Error> {
+        Ok(self.0.metrics()?)
+    }
+}
+
+#[derive(Debug)]
+// Keep the forward tape inline: boxing adds an untracked owned allocation to
+// every candidate batch and this enum is short-lived at the training boundary.
+#[allow(clippy::large_enum_variant)]
+pub enum CandidateTrainingBatch<'a> {
+    Skipped {
+        consumed_tokens: u64,
+    },
+    Evaluated {
+        evaluation: Evaluation<'a>,
+        consumed_tokens: u64,
+        supervised_tokens: u64,
+    },
+}
 
 impl<'a> Evaluation<'a> {
     pub fn logits(&self) -> &Tensor {
