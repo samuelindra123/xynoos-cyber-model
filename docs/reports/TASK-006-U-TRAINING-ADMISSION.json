@@ -31,8 +31,8 @@
       "passed": true
     },
     "dataset_tokenizer_verified": {
-      "evidence": "Native preflight and frozen manifest, task-index, tokenizer, and fit-record hashes are recorded in TASK-006-I-V4-EXPERIMENT-BUNDLE.md.",
-      "evidence_ref": "repository:docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md",
+      "evidence": "This gate covers dataset and tokenizer identity only: their IDs and artifact hashes in TASK-006-I-V4-EXPERIMENT-BUNDLE.md remain unchanged by the accepted-source rebind. That earlier bundle does not attest the current source or configuration identity. The current source, raw and native configuration digests, and local native validation are recorded in AUTONOMOUS-FIRST-LEARNING-STATE.md; hosted validation of the exact tracked config pair is still pending.",
+      "evidence_ref": "repository:docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md",
       "passed": true
     },
     "engine_accepted_by_owner": {
