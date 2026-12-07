@@ -112,9 +112,18 @@ class TrainingAdmissionTests(unittest.TestCase):
         self.assertEqual(report["admission_status"], "blocked")
         self.assertTrue(report["identity_verified"])
         self.assertEqual(report["observed"]["objective_a_optimizer_updates"], 0)
-        self.assertIn("resource_policy_approved", report["blocking_conditions"])
-        self.assertIn("private_checkpoint_destination_approved", report["blocking_conditions"])
-        self.assertIn("first_training_dispatch_authorized", report["blocking_conditions"])
+        self.assertEqual(
+            set(report["blocking_conditions"]),
+            {
+                "external_recovery_exercise_passed",
+                "first_training_dispatch_authorized",
+                "immutable_configuration_verified",
+                "private_checkpoint_destination_approved",
+                "scientific_protocol_accepted",
+                "synthetic_recovery_exercise_authorized",
+                "three_workload_qualifications_passed",
+            },
+        )
 
     def test_ready_status_requires_receipts_for_all_four_runs(self):
         record = _record()
