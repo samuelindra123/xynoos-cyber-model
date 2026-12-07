@@ -1232,17 +1232,30 @@ fn validate_training_resource_envelope(
     Ok(())
 }
 
-fn validate_training_workflow_context(
-    run_slot: &str,
-    repository_id: &str,
-    github_actions: Option<&str>,
-    event_name: Option<&str>,
-    git_ref: Option<&str>,
-    workflow_ref: Option<&str>,
-    run_attempt: Option<&str>,
-    run_id: Option<&str>,
-    environment_slot: Option<&str>,
-) -> CliResult<()> {
+struct TrainingWorkflowContext<'a> {
+    run_slot: &'a str,
+    repository_id: &'a str,
+    github_actions: Option<&'a str>,
+    event_name: Option<&'a str>,
+    git_ref: Option<&'a str>,
+    workflow_ref: Option<&'a str>,
+    run_attempt: Option<&'a str>,
+    run_id: Option<&'a str>,
+    environment_slot: Option<&'a str>,
+}
+
+fn validate_training_workflow_context(context: TrainingWorkflowContext<'_>) -> CliResult<()> {
+    let TrainingWorkflowContext {
+        run_slot,
+        repository_id,
+        github_actions,
+        event_name,
+        git_ref,
+        workflow_ref,
+        run_attempt,
+        run_id,
+        environment_slot,
+    } = context;
     let expected_workflow_ref =
         format!("{repository_id}/.github/workflows/train-cpu.yml@refs/heads/main");
     if github_actions != Some("true")
@@ -1280,17 +1293,17 @@ fn validate_current_training_workflow_context(
     let run_id = env::var("GITHUB_RUN_ID").ok();
     let head_sha = env::var("GITHUB_SHA").ok();
     let environment_slot = env::var("XYNOOS_RUN_SLOT").ok();
-    validate_training_workflow_context(
+    validate_training_workflow_context(TrainingWorkflowContext {
         run_slot,
         repository_id,
-        github_actions.as_deref(),
-        event_name.as_deref(),
-        git_ref.as_deref(),
-        workflow_ref.as_deref(),
-        run_attempt.as_deref(),
-        run_id.as_deref(),
-        environment_slot.as_deref(),
-    )?;
+        github_actions: github_actions.as_deref(),
+        event_name: event_name.as_deref(),
+        git_ref: git_ref.as_deref(),
+        workflow_ref: workflow_ref.as_deref(),
+        run_attempt: run_attempt.as_deref(),
+        run_id: run_id.as_deref(),
+        environment_slot: environment_slot.as_deref(),
+    })?;
     let run_id = run_id.ok_or("GitHub Actions run ID is unavailable")?;
     let run_attempt = run_attempt
         .ok_or("GitHub Actions run attempt is unavailable")?
@@ -3688,17 +3701,17 @@ mod tests {
                 .contains("not evidenced")
         );
         assert!(
-            validate_training_workflow_context(
-                "qualification-1",
-                "samuelindra123/xynoos-cyber-model",
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            validate_training_workflow_context(TrainingWorkflowContext {
+                run_slot: "qualification-1",
+                repository_id: "samuelindra123/xynoos-cyber-model",
+                github_actions: None,
+                event_name: None,
+                git_ref: None,
+                workflow_ref: None,
+                run_attempt: None,
+                run_id: None,
+                environment_slot: None,
+            })
             .unwrap_err()
             .contains("restricted to its admitted main-branch workflow")
         );
@@ -3707,31 +3720,31 @@ mod tests {
     #[test]
     fn objective_a_native_run_requires_the_exact_main_workflow_context() {
         assert!(
-            validate_training_workflow_context(
-                "qualification-1",
-                "samuelindra123/xynoos-cyber-model",
-                Some("true"),
-                Some("workflow_dispatch"),
-                Some("refs/heads/main"),
-                Some("samuelindra123/xynoos-cyber-model/.github/workflows/train-cpu.yml@refs/heads/main"),
-                Some("1"),
-                Some("123456789"),
-                Some("qualification-1"),
-            )
+            validate_training_workflow_context(TrainingWorkflowContext {
+                run_slot: "qualification-1",
+                repository_id: "samuelindra123/xynoos-cyber-model",
+                github_actions: Some("true"),
+                event_name: Some("workflow_dispatch"),
+                git_ref: Some("refs/heads/main"),
+                workflow_ref: Some("samuelindra123/xynoos-cyber-model/.github/workflows/train-cpu.yml@refs/heads/main"),
+                run_attempt: Some("1"),
+                run_id: Some("123456789"),
+                environment_slot: Some("qualification-1"),
+            })
             .is_ok()
         );
         assert!(
-            validate_training_workflow_context(
-                "qualification-1",
-                "samuelindra123/xynoos-cyber-model",
-                Some("true"),
-                Some("workflow_dispatch"),
-                Some("refs/heads/main"),
-                Some("samuelindra123/xynoos-cyber-model/.github/workflows/train-cpu.yml@refs/heads/main"),
-                Some("2"),
-                Some("123456789"),
-                Some("qualification-1"),
-            )
+            validate_training_workflow_context(TrainingWorkflowContext {
+                run_slot: "qualification-1",
+                repository_id: "samuelindra123/xynoos-cyber-model",
+                github_actions: Some("true"),
+                event_name: Some("workflow_dispatch"),
+                git_ref: Some("refs/heads/main"),
+                workflow_ref: Some("samuelindra123/xynoos-cyber-model/.github/workflows/train-cpu.yml@refs/heads/main"),
+                run_attempt: Some("2"),
+                run_id: Some("123456789"),
+                environment_slot: Some("qualification-1"),
+            })
             .is_err()
         );
 
