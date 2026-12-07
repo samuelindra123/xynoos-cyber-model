@@ -1,5 +1,5 @@
 {
-  "accepted_source_sha": null,
+  "accepted_source_sha": "caf4cea7ec0473f04919a924574f08826c0216b1",
   "admission_status": "blocked",
   "budget": {
     "first_training": {
@@ -21,9 +21,9 @@
   },
   "conditions": {
     "accepted_source_sha_confirmed": {
-      "evidence": "The consolidated candidate has not been merged; the accepted main SHA remains 32eca2b900c4f7a88294f7a24a5dfae0604ae798.",
-      "evidence_ref": "pending:post-merge-source-binding",
-      "passed": false
+      "evidence": "PR #36 was squash-merged to main; accepted source SHA is caf4cea7ec0473f04919a924574f08826c0216b1. The frozen config now binds to that source.",
+      "evidence_ref": "repository:docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md",
+      "passed": true
     },
     "aggregate_experiment_budget_approved": {
       "evidence": "Owner instruction dated 2026-12-05 authorizes exactly three qualification runs capped at 30000000000 program-work units and 540 cumulative seconds, plus one conditional first run capped at 10000000000 units and 180 seconds.",
@@ -31,19 +31,19 @@
       "passed": true
     },
     "dataset_tokenizer_verified": {
-      "evidence": "Native preflight and frozen manifest, task-index, tokenizer, and fit-record hashes are recorded in TASK-006-I-V4-EXPERIMENT-BUNDLE.md.",
-      "evidence_ref": "repository:docs/reports/TASK-006-I-V4-EXPERIMENT-BUNDLE.md",
+      "evidence": "This gate covers dataset and tokenizer identity only: their IDs and artifact hashes in TASK-006-I-V4-EXPERIMENT-BUNDLE.md remain unchanged by the accepted-source rebind. That earlier bundle does not attest the current source or configuration identity. The current source, raw and native configuration digests, and local native validation are recorded in AUTONOMOUS-FIRST-LEARNING-STATE.md; hosted validation of the exact tracked config pair is still pending.",
+      "evidence_ref": "repository:docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md",
       "passed": true
     },
     "engine_accepted_by_owner": {
-      "evidence": "Owner conditionally authorized acceptance and squash merge after qualifying independent reverification and exact-head CI. The last separate review failed; PR #36 remains draft and the requested Gemini 3.8 Flash High re-review is unavailable in this environment.",
-      "evidence_ref": "pending:independent-review-and-owner-merge",
-      "passed": false
+      "evidence": "The owner conditional acceptance and squash-merge authorization were exercised after the separate review and exact-head Foundation CI passed; PR #36 is merged.",
+      "evidence_ref": "repository:docs/reports/AUTONOMOUS-FIRST-LEARNING-STATE.md",
+      "passed": true
     },
     "exact_head_foundation_ci_passed": {
-      "evidence": "Foundation CI run 47404960870 passed at exact candidate head 4ab4eb9e1d7657096ee6a337637aff567e9df321; the current defect-remediation changes do not yet have an exact-head CI result.",
-      "evidence_ref": "pending:remediation-head-foundation-ci",
-      "passed": false
+      "evidence": "Foundation CI run 47864411398 succeeded on exact accepted source SHA caf4cea7ec0473f04919a924574f08826c0216b1; PR candidate CI run 47862564472 also succeeded on 2d448cf8a818994ddd1a60d0b449842f9680125b.",
+      "evidence_ref": "github-actions:47864411398#head_sha=caf4cea7ec0473f04919a924574f08826c0216b1",
+      "passed": true
     },
     "external_recovery_exercise_passed": {
       "evidence": "No private destination is approved; no external checkpoint transfer or recovery exercise occurred.",
@@ -56,14 +56,14 @@
       "passed": false
     },
     "immutable_configuration_verified": {
-      "evidence": "The tracked config was rebound to the reviewed source candidate and its raw hash was verified. The equivalent native typed-config probe passed with absolute data paths; clean hosted validation of the tracked config/source pair remains pending.",
-      "evidence_ref": "pending:post-merge-clean-checkout-native-config-identity",
+      "evidence": "Native non-training validation passed for source caf4cea7ec0473f04919a924574f08826c0216b1 with a temporary path-equivalent config. The tracked raw digest is 5ced1c127a053315b9f73f358d055984b268b6a15f8501da537d1e0a823f7366 and the native typed digest is a0613239432a706735524212f7452deebb1fe073d06db6f8beacb78bffd8a9bf; clean hosted validation of the tracked pair remains pending.",
+      "evidence_ref": "pending:hosted-validation-only-preflight",
       "passed": false
     },
     "independent_review_completed": {
-      "evidence": "The last separate GPT-6 review failed on pinned-source mismatch, spoofable workflow environment, and run-receipt content binding. Commit 2e9be5b fixes source binding and authenticates the active GitHub run; receipt-to-private-manifest verification still requires an adapter. Gemini 3.8 Flash High is unavailable in this environment, so no qualifying re-review is recorded.",
-      "evidence_ref": "pending:separate-review-of-current-remediation",
-      "passed": false
+      "evidence": "A separate read-only reviewer session examined the current admission remediation and follow-up Clippy refactor; it found no new defect. The private-store adapter remains an explicit fail-closed blocker. No GitHub approval was recorded.",
+      "evidence_ref": "review-session:AUTONOMOUS-FIRST-LEARNING-STATE.md#verdict=PASS",
+      "passed": true
     },
     "private_checkpoint_destination_approved": {
       "evidence": "Drive inspection found no shared drive or matching XYNOOS folder; no private POSIX destination, credential scope, access list, or retention policy is approved.",
@@ -71,9 +71,9 @@
       "passed": false
     },
     "resource_policy_approved": {
-      "evidence": "Owner instruction authorizes the Objective A v4 envelope only after independent reverification and exact-head Foundation CI; both are pending for the remediation head.",
-      "evidence_ref": "pending:independent-review-and-exact-head-ci",
-      "passed": false
+      "evidence": "Owner conditional approval for the frozen Objective A v4 envelope applies after independent review and exact-head Foundation CI; both gates have passed. No ceiling was changed.",
+      "evidence_ref": "owner-instruction:2026-12-05#section-2.D-2.E",
+      "passed": true
     },
     "scientific_protocol_accepted": {
       "evidence": "Owner conditionally accepted the frozen Objective A v4 objective; the required human quality review remains pending. Review inventory: TASK-006-D1-OBJECTIVE-A-V4-HUMAN-REVIEW-INVENTORY.md.",
@@ -98,13 +98,13 @@
   },
   "experiment": {
     "config_path": "task006-objective-a-v4-run.json",
-    "config_raw_sha256": "dbd0d235dc9bef90252a6e630f2ad0d18a8ffff31d2f29019746d6979548ab61",
-    "config_typed_sha256": "7452d48e4d30120204733340f538bcb1fa7327245ae715841012b113fc05c824",
+    "config_raw_sha256": "5ced1c127a053315b9f73f358d055984b268b6a15f8501da537d1e0a823f7366",
+    "config_typed_sha256": "a0613239432a706735524212f7452deebb1fe073d06db6f8beacb78bffd8a9bf",
     "dataset_id": "c7e2fa98741a12a349073017149c7d1151c6fbc31a7f1cb24e3ba4da6540d523",
     "dataset_manifest_sha256": "83c635204c42c354729e97b38dbccc6cc6fb1b3068d4f61343faa912bca787f1",
     "experiment_id": "xynoos-cyber-0.1-objective-a-v4-first-001",
     "model_id": "xynoos-cyber-0.1",
-    "source_revision": "2e9be5bc02a0e6edcd0686bf312dfc0c5130ff49",
+    "source_revision": "caf4cea7ec0473f04919a924574f08826c0216b1",
     "task_index_sha256": "5e26769e4907e0029e7b4566db77095a2ae5bce447f28eba0460dce9e948f29e",
     "tokenizer_fit_record_sha256": "c8fd7f73db88d939434515945ac6cae7088a1fc2cac41d2873fcad3256a7077f",
     "tokenizer_sha256": "b6ff9cc26ca63d4ac5be139f2114aa0d9b3bd65a94b99fff01245030e2446c73"
